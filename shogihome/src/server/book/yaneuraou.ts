@@ -10,6 +10,7 @@ import { t } from "@/common/i18n";
 const YANEURAOU_BOOK_HEADER_V100 = "#YANEURAOU-DB2016 1.00";
 
 const MOVE_NONE = "none";
+const NO_REPLY_TOKENS = new Set([MOVE_NONE, "None", "resign"]);
 const SCORE_NONE = "none";
 const DEPTH_NONE = "none";
 
@@ -91,7 +92,7 @@ function parseLine(line: string): Line {
       type: "move",
       move: {
         usi: columns[0],
-        usi2: columns[1] === MOVE_NONE ? undefined : columns[1],
+        usi2: NO_REPLY_TOKENS.has(columns[1]) ? undefined : columns[1],
         score: parseOptionalInteger(columns[2]),
         depth: parseOptionalInteger(columns[3]),
         count: parseOptionalInteger(columns[4]),

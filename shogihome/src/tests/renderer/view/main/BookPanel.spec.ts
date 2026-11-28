@@ -19,7 +19,7 @@ const { newBook, storeMock, confirmationShowMock, bookStoreMock } = vi.hoisted((
     sessionId: undefined,
     path: undefined,
     format: "yane2016" as const,
-    moves: [{ usi: "7g7f", comment: "new", repetition: 0 }],
+    moves: [{ usi: "7g7f", usi2: "3c3d", comment: "new", repetition: 0 }],
     closing: false,
     isUnsaved: false,
   };
@@ -92,7 +92,7 @@ describe("BookPanel", () => {
     await vi.waitFor(() =>
       expect(bookStoreMock.updateMove).toHaveBeenCalledWith(
         storeMock.record.position.sfen,
-        { usi: "7g7f", comment: "updated" },
+        { usi: "7g7f", usi2: "3c3d", comment: "updated" },
         undefined,
       ),
     );
