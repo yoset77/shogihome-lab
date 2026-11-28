@@ -153,6 +153,19 @@ describe("server/book/yaneuraou", () => {
         });
       },
     );
+
+    it("stops before the next position when its marker crosses the entry read boundary", async () => {
+      const prefix = "9f9e 8g7g 0 32 1\n#";
+      const body = prefix.padEnd(8 * 1024 - 3, "x") + "\n";
+      const text =
+        `#YANEURAOU-DB2016 1.00\nsfen ${first}\n${body}` + `sfen ${second} 42\n2g2f none 42 20 1\n`;
+      const expected = (await loadYaneuraOuBook(Readable.from([text]))).entries;
+      await withFile("split-next-position.db", text, async (file, size) => {
+        expect(await searchYaneuraOuBookMovesOnTheFly(`${first} 1`, file, size)).toEqual(
+          expected.get(`${first} 1`),
+        );
+      });
+    });
   });
 
   describe("loadYaneuraOuBook", () => {

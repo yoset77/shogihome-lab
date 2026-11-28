@@ -1,9 +1,11 @@
 import fs from "node:fs";
 import readline from "node:readline";
-import events from "node:events";
 import { Readable, Writable } from "node:stream";
+import { finished } from "node:stream/promises";
 import { YaneBook, BookEntry, BookMove, mergeBookEntries } from "./types.js";
 import { getAppLogger } from "@/node/log";
+import { HttpError } from "@/server/errors";
+import { t } from "@/common/i18n";
 
 const YANEURAOU_BOOK_HEADER_V100 = "#YANEURAOU-DB2016 1.00";
 
@@ -18,6 +20,7 @@ const LF = "\n".charCodeAt(0);
 const CR = "\r".charCodeAt(0);
 const SEARCH_PROBE_BYTES = 4 * 1024;
 const SEARCH_ENTRY_BYTES = 8 * 1024;
+const MAX_ENTRY_BODY_BYTES = 1024 * 1024;
 
 type Line = CommentLine | PositionLine | MoveLine;
 
@@ -106,6 +109,17 @@ function appendCommentLine(base: string, next: string): string {
   return base ? base + "\n" + next : next;
 }
 
+function appendEntryLine(entry: BookEntry, line: CommentLine | MoveLine): void {
+  if (line.type === "move") {
+    entry.moves.push(line.move);
+  } else if (entry.moves.length === 0) {
+    entry.comment = appendCommentLine(entry.comment, line.comment);
+  } else {
+    const move = entry.moves[entry.moves.length - 1];
+    move.comment = appendCommentLine(move.comment, line.comment);
+  }
+}
+
 async function load(input: Readable, nextEntry: (sfen: string, entry: BookEntry) => Promise<void>) {
   const reader = readline.createInterface({ input, crlfDelay: Infinity });
   try {
@@ -122,14 +136,7 @@ async function load(input: Readable, nextEntry: (sfen: string, entry: BookEntry)
             throw new Error("Unsupported book header: " + line);
           }
           if (current) {
-            if (current[1].moves.length === 0) {
-              const bookEntry = current[1];
-              bookEntry.comment = appendCommentLine(bookEntry.comment, parsed.comment);
-            } else {
-              const moves = current[1].moves;
-              const move = moves[moves.length - 1];
-              move.comment = appendCommentLine(move.comment, parsed.comment);
-            }
+            appendEntryLine(current[1], parsed);
           }
           break;
         case "position":
@@ -140,7 +147,7 @@ async function load(input: Readable, nextEntry: (sfen: string, entry: BookEntry)
           break;
         case "move":
           if (current) {
-            current[1].moves.push(parsed.move);
+            appendEntryLine(current[1], parsed);
           } else {
             getAppLogger().warn("Move line without position line: line=%d", lineNo);
           }
@@ -213,11 +220,16 @@ function buildEntryText(sfen: string, entry: BookEntry): string {
 class EntryBatchWriter {
   private chunks: string[] = [];
   private bufferedLength = 0;
+  private readonly completion: Promise<void>;
 
   constructor(
     private output: Writable,
     private flushThreshold = 256 * 1024,
-  ) {}
+  ) {
+    this.completion = finished(output, { readable: false, cleanup: true });
+    // The output can fail while the merge is still reading its input.
+    void this.completion.catch(() => {});
+  }
 
   async write(text: string): Promise<void> {
     if (!text) {
@@ -230,16 +242,29 @@ class EntryBatchWriter {
     }
   }
 
-  async flush(): Promise<void> {
+  private async flush(): Promise<void> {
+    if (this.output.errored) {
+      throw this.output.errored;
+    }
     if (this.chunks.length === 0) {
       return;
     }
     const data = this.chunks.join("");
     this.chunks = [];
     this.bufferedLength = 0;
-    if (!this.output.write(data)) {
-      await events.once(this.output, "drain");
-    }
+    // A write callback also settles when the stream fails before it can drain.
+    await new Promise<void>((resolve, reject) => {
+      this.output.write(data, (error) => {
+        if (error) reject(error);
+        else resolve();
+      });
+    });
+  }
+
+  async finish(): Promise<void> {
+    await this.flush();
+    this.output.end();
+    await this.completion;
   }
 }
 
@@ -247,19 +272,18 @@ export async function storeYaneuraOuBook(book: YaneBook, output: Writable): Prom
   if (book.format !== "yane2016") {
     return Promise.reject(new Error(`Expected book format "yane2016" but got "${book.format}"`));
   }
-  const end = new Promise((resolve, reject) => {
-    output.on("finish", resolve);
-    output.on("error", reject);
-  });
-  output.write(YANEURAOU_BOOK_HEADER_V100 + "\n");
   const writer = new EntryBatchWriter(output);
-  for (const sfen of Array.from(book.entries.keys()).sort()) {
-    const entry = book.entries.get(sfen) as BookEntry;
-    await writer.write(buildEntryText(sfen, entry));
+  try {
+    await writer.write(YANEURAOU_BOOK_HEADER_V100 + "\n");
+    for (const sfen of Array.from(book.entries.keys()).sort()) {
+      const entry = book.entries.get(sfen) as BookEntry;
+      await writer.write(buildEntryText(sfen, entry));
+    }
+    await writer.finish();
+  } catch (error) {
+    output.destroy();
+    throw error;
   }
-  await writer.flush();
-  output.end();
-  await end;
 }
 
 export async function mergeYaneuraOuBook(
@@ -272,16 +296,12 @@ export async function mergeYaneuraOuBook(
       new Error(`Expected book format "yane2016" but got "${bookPatch.format}"`),
     );
   }
-  const end = new Promise((resolve, reject) => {
-    output.on("finish", resolve);
-    output.on("error", reject);
-  });
-  output.write(YANEURAOU_BOOK_HEADER_V100 + "\n");
   const patchKeys = Array.from(bookPatch.entries.keys()).sort();
   let patchIndex = 0;
   let lastPatchKey = "";
   const writer = new EntryBatchWriter(output);
   try {
+    await writer.write(YANEURAOU_BOOK_HEADER_V100 + "\n");
     await load(input, async (sfen, entry) => {
       for (; patchIndex < patchKeys.length; patchIndex++) {
         const patchKey = patchKeys[patchIndex];
@@ -303,12 +323,12 @@ export async function mergeYaneuraOuBook(
       const patchKey = patchKeys[patchIndex];
       await writer.write(buildEntryText(patchKey, bookPatch.entries.get(patchKey) as BookEntry));
     }
-    await writer.flush();
-    output.end();
+    await writer.finish();
   } catch (error) {
-    output.destroy(new Error(`Failed to merge YaneuraOu book: ${error}`));
+    const failure = output.errored ?? new Error(`Failed to merge YaneuraOu book: ${error}`);
+    output.destroy(failure);
+    throw failure;
   }
-  await end;
 }
 
 export async function validateBookPositionOrdering(input: Readable): Promise<boolean> {
@@ -414,7 +434,9 @@ async function binarySearch(
 
     // Decode from the probe itself unless the SFEN line crosses its boundary.
     let lineEnd = findLineEnd(buffer, bytesRead, marker);
-    if (lineEnd === bytesRead && readOffset + bytesRead < size) {
+    const incompleteLine =
+      lineEnd === bytesRead || (lineEnd === bytesRead - 1 && buffer[lineEnd] === CR);
+    if (incompleteLine && readOffset + bytesRead < size) {
       ({ bytesRead } = await file.read(buffer, 0, SEARCH_PROBE_BYTES, sfenOffset));
       readOffset = sfenOffset;
       marker = 0;
@@ -423,7 +445,8 @@ async function binarySearch(
     const sfenLine = buffer.toString("utf-8", marker, lineEnd);
     const [currentSFEN, ply] = normalizeSFEN(sfenLine);
     if (sfen === currentSFEN) {
-      return [readOffset + lineEnd + 1, ply];
+      const crlf = buffer[lineEnd] === CR && lineEnd + 1 < bytesRead && buffer[lineEnd + 1] === LF;
+      return [readOffset + lineEnd + (crlf ? 2 : 1), ply];
     }
 
     if (sfen < currentSFEN) {
@@ -435,6 +458,48 @@ async function binarySearch(
   return [-1, 0];
 }
 
+async function readEntryText(
+  file: fs.promises.FileHandle,
+  size: number,
+  offset: number,
+  buffer: Buffer,
+): Promise<string> {
+  const chunks: Buffer[] = [];
+  let entryBytes = 0;
+  let overlap = 0;
+  let position = offset;
+  for (;;) {
+    const { bytesRead } = await file.read(
+      buffer,
+      overlap,
+      Math.min(buffer.length - overlap, size - position),
+      position,
+    );
+    const length = overlap + bytesRead;
+    const nextPosition =
+      chunks.length === 0 && length >= SFENMarker.length && checkSFENMarker(0, buffer)
+        ? 0
+        : findSFENMarker(buffer, length, 1, false);
+    position += bytesRead;
+    const done = nextPosition >= 0 || position >= size || bytesRead === 0;
+    // Count only confirmed entry bytes, excluding any partial marker and the next position.
+    overlap = done ? 0 : Math.min(length, SFENMarker.length);
+    const end = nextPosition >= 0 ? nextPosition : length - overlap;
+    entryBytes += end;
+    if (entryBytes > MAX_ENTRY_BODY_BYTES) {
+      throw new HttpError(413, t.serverBookPositionTooLarge);
+    }
+    const chunk = buffer.subarray(0, end);
+    if (done) {
+      if (!chunks.length) return chunk.toString("utf-8");
+      chunks.push(chunk);
+      return Buffer.concat(chunks, entryBytes).toString("utf-8");
+    }
+    if (end > 0) chunks.push(Buffer.from(chunk));
+    buffer.copyWithin(0, end, length);
+  }
+}
+
 export async function searchYaneuraOuBookMovesOnTheFly(
   sfen: string,
   file: fs.promises.FileHandle,
@@ -443,39 +508,18 @@ export async function searchYaneuraOuBookMovesOnTheFly(
   // Each concurrent lookup owns its scratch buffer for both probes and moves.
   const buffer = Buffer.allocUnsafe(SEARCH_ENTRY_BYTES);
   const [offset, ply] = await binarySearch(sfen, file, size, buffer);
-  if (offset < 0) {
+  if (offset < 0 || offset >= size) {
     return;
   }
 
-  const read = await file.read(buffer, 0, buffer.length, offset);
-  if (read.bytesRead === 0) {
-    return;
+  const entry: BookEntry = { type: "normal", comment: "", moves: [], minPly: ply };
+  const text = await readEntryText(file, size, offset, buffer);
+  const lines = text.split(/\r\n|[\r\n]/);
+  if (lines[lines.length - 1] === "") lines.pop();
+  for (const line of lines) {
+    const parsed = parseLine(line);
+    if (parsed.type === "position") break;
+    appendEntryLine(entry, parsed);
   }
-  let comment = "";
-  const moves: BookMove[] = [];
-  let i = 0;
-  while (i < read.bytesRead) {
-    const lineEnd = findLineEnd(buffer, read.bytesRead, i);
-    const moveLine = buffer.toString("utf-8", i, lineEnd);
-    i = lineEnd;
-    if (i + 1 < read.bytesRead && buffer[i] === CR && buffer[i + 1] === LF) {
-      i++;
-    }
-    i++;
-    const parsed = parseLine(moveLine);
-    if (parsed.type === "comment") {
-      if (moves.length === 0) {
-        comment = appendCommentLine(comment, parsed.comment);
-      } else {
-        const move = moves[moves.length - 1];
-        move.comment = appendCommentLine(move.comment, parsed.comment);
-      }
-      continue;
-    } else if (parsed.type === "move") {
-      moves.push(parsed.move);
-    } else {
-      break;
-    }
-  }
-  return { type: "normal", comment, moves, minPly: ply };
+  return entry;
 }
