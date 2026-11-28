@@ -238,7 +238,7 @@ describe("store/book", () => {
   it("requires unsaved default data to be saved or cleared before opening", async () => {
     mockAPI.searchBookMoves.mockResolvedValue([]);
     const store = new BookStore(new Record());
-    await store.updateMove(sfen, { usi: "8a4a", comment: "new" });
+    await store.updateMove(sfen, { usi: "8a4a", comment: "new" }, undefined);
 
     await expect(store.openBook("server://first.db")).rejects.toThrow();
 
@@ -325,7 +325,7 @@ describe("store/book", () => {
     mockAPI.searchBookMoves.mockResolvedValue([]);
     const store = new BookStore(new Record());
     await store.openBook("server://first.db");
-    await store.updateMove(sfen, { usi: "8a4a", comment: "edited" });
+    await store.updateMove(sfen, { usi: "8a4a", comment: "edited" }, "first");
 
     await store.closeBook("first");
 
@@ -431,7 +431,7 @@ describe("store/book", () => {
     mockAPI.searchBookMoves.mockResolvedValue([]);
     const store = new BookStore(new Record());
 
-    await store.updateMove(sfen, { usi: "7g7f", comment: "" });
+    await store.updateMove(sfen, { usi: "7g7f", comment: "" }, undefined);
 
     expect(mockAPI.clearBook).toHaveBeenCalledWith(undefined, "sbk");
     expect(mockAPI.updateBookMove).toHaveBeenCalledWith(
@@ -441,7 +441,7 @@ describe("store/book", () => {
     );
 
     mockAPI.clearBook.mockClear();
-    await store.updateMove(sfen, { usi: "2g2f", comment: "" });
+    await store.updateMove(sfen, { usi: "2g2f", comment: "" }, undefined);
     expect(mockAPI.clearBook).not.toHaveBeenCalled();
   });
 
@@ -558,12 +558,81 @@ describe("store/book", () => {
     expect(store.activeBookId).toBeUndefined();
     expect(store.isNewBookOpen).toBe(true);
     expect(store.activeBook).toBe(store.newBook);
-    await store.updateMove(sfen, { usi: "7g7f", comment: "" });
+    await store.updateMove(sfen, { usi: "7g7f", comment: "" }, store.activeBookId);
     expect(mockAPI.updateBookMove).toHaveBeenCalledWith(
       sfen,
       { usi: "7g7f", comment: "" },
       undefined,
     );
+  });
+
+  it("edits the new book while a file-backed book is active", async () => {
+    await useAppSettings().updateAppSettings({ flippedBook: false });
+    mockAPI.openBookAsNewSession.mockResolvedValueOnce("first");
+    mockAPI.searchBookMoves.mockResolvedValue([]);
+    const record = new Record();
+    const store = new BookStore(record);
+    const first = await store.openBook("server://first.db");
+    await store.activateNewBook();
+    store.setActiveBook("first");
+    mockAPI.searchBookMoves.mockClear();
+
+    const sessionId = store.newBook.sessionId;
+    const move = { usi: "7g7f", comment: "new" };
+    await store.updateMove(sfen, move, sessionId);
+    store.removeMove(sfen, "2g2f", sessionId);
+    store.updateMoveOrder(sfen, move.usi, 0, sessionId);
+
+    expect(mockAPI.updateBookMove).toHaveBeenCalledExactlyOnceWith(sfen, move, undefined);
+    await vi.waitFor(() => expect(mockAPI.searchBookMoves).toHaveBeenCalledTimes(3));
+    expect(mockAPI.removeBookMove).toHaveBeenCalledExactlyOnceWith(sfen, "2g2f", undefined);
+    expect(mockAPI.updateBookMoveOrder).toHaveBeenCalledExactlyOnceWith(
+      sfen,
+      move.usi,
+      0,
+      undefined,
+    );
+    expect(mockAPI.searchBookMoves.mock.calls).toEqual(
+      Array.from({ length: 3 }, () => [record.position.sfen, undefined]),
+    );
+    expect(store.newBook.isUnsaved).toBe(true);
+    expect(first.isUnsaved).toBe(false);
+  });
+
+  it("searches and imports in the new book while a file-backed book is active", async () => {
+    await useAppSettings().updateAppSettings({ flippedBook: false });
+    mockAPI.openBookAsNewSession.mockResolvedValueOnce("first");
+    mockAPI.searchBookMoves.mockResolvedValue([]);
+    mockAPI.searchBookMovesBatch.mockResolvedValueOnce([{ sfen, moves: [] }]);
+    mockAPI.importBookMoves.mockResolvedValueOnce({
+      successFileCount: 1,
+      errorFileCount: 0,
+      skippedFileCount: 0,
+      entryCount: 1,
+      duplicateCount: 0,
+    });
+    const record = new Record();
+    const store = new BookStore(record);
+    const first = await store.openBook("server://first.db");
+    await store.activateNewBook();
+    const sessionId = store.activeBookId;
+    store.setActiveBook("first");
+    mockAPI.searchBookMoves.mockClear();
+
+    await store.searchMovesBatch([sfen], sessionId);
+    const settings = defaultBookImportSettings();
+    store.importBookMoves(settings, sessionId);
+
+    expect(mockAPI.searchBookMovesBatch).toHaveBeenCalledExactlyOnceWith([sfen], undefined);
+    await vi.waitFor(() =>
+      expect(mockAPI.searchBookMoves).toHaveBeenCalledExactlyOnceWith(
+        record.position.sfen,
+        undefined,
+      ),
+    );
+    expect(mockAPI.importBookMoves).toHaveBeenCalledExactlyOnceWith(settings, undefined);
+    expect(store.newBook.isUnsaved).toBe(true);
+    expect(first.isUnsaved).toBe(false);
   });
 
   it("closes the new book session and returns to the previously active book", async () => {
@@ -589,7 +658,7 @@ describe("store/book", () => {
     const store = new BookStore(new Record());
     await store.openBook("server://first.db");
     await store.activateNewBook();
-    await store.updateMove(sfen, { usi: "7g7f", comment: "" });
+    await store.updateMove(sfen, { usi: "7g7f", comment: "" }, undefined);
     mockAPI.clearBook.mockClear();
 
     await store.closeNewBook();
@@ -627,7 +696,7 @@ describe("store/book", () => {
     await store.openBook("server://first.db");
 
     await store.activateNewBook();
-    await store.updateMove(sfen, { usi: "7g7f", comment: "" });
+    await store.updateMove(sfen, { usi: "7g7f", comment: "" }, undefined);
 
     await expect(store.openBook("server://second.db")).rejects.toThrow();
     expect(mockAPI.openBookAsNewSession).toHaveBeenCalledTimes(1);
@@ -713,7 +782,7 @@ describe("store/book", () => {
     store.setActiveBook("first");
     mockAPI.searchBookMoves.mockClear();
 
-    store.removeMove(sfen, "8a4a");
+    store.removeMove(sfen, "8a4a", store.activeBookId);
     await vi.waitFor(() =>
       expect(mockAPI.removeBookMove).toHaveBeenCalledWith(sfen, "8a4a", "first"),
     );

@@ -26,6 +26,7 @@ import { createTestAperyBookFile } from "@/tests/mock/book";
 import { BookFormat, SbkMoveEvaluation, bookFormats } from "@/common/book";
 import { t } from "@/common/i18n";
 import * as yaneuraou from "@/server/book/yaneuraou";
+import { parseBookMove } from "@/server/book/validation";
 import { BOOK_IMPORT_LIMITS } from "@/server/book/import_limits";
 
 const defaultBookSession = 1;
@@ -1523,6 +1524,35 @@ sfen lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b - 1
         expect(fresh[0]).toMatchObject({ usi: "7g7f", comment: "single line comment" });
         expect(fresh[1]).toMatchObject({ usi: "2g2f", comment: "first line\nsecond line" });
         expect(await searchBookMoves(defaultBookSession, startSfen)).toEqual(fresh);
+      });
+
+      it("accepts comment edits with all supported DB reply markers and preserves real replies", async () => {
+        const filePath = path.join(tmpdir, "edit-replies.db");
+        fs.writeFileSync(
+          filePath,
+          [
+            "#YANEURAOU-DB2016 1.00",
+            `sfen ${startSfen}`,
+            "7g7f none 0 1 1",
+            "2g2f None 0 1 1",
+            "5g5f resign 0 1 1",
+            "3g3f 8c8d 0 1 1",
+          ].join("\n"),
+        );
+        await openBook(defaultBookSession, filePath, { onTheFlyThresholdMB: 0 });
+        const moves = await searchBookMoves(defaultBookSession, startSfen);
+        for (const move of moves) {
+          const edit = parseBookMove({ ...move, comment: "updated" }, "yane2016");
+          await updateBookMove(defaultBookSession, startSfen, edit);
+        }
+        await saveBook(defaultBookSession, filePath);
+        const saved = await searchInFreshSession(filePath, startSfen);
+        expect(saved.map(({ usi2, comment }) => [usi2, comment])).toEqual([
+          [undefined, "updated"],
+          [undefined, "updated"],
+          [undefined, "updated"],
+          ["8c8d", "updated"],
+        ]);
       });
 
       it("preserves moves and UTF-8 comments beyond 8 KiB when overwriting a DB", async () => {

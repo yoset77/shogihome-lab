@@ -588,7 +588,7 @@ export class BookStore {
     );
   }
 
-  async updateMove(sfen: string, move: BookMove, sessionId = this.activeBookId): Promise<void> {
+  async updateMove(sfen: string, move: BookMove, sessionId: string | undefined): Promise<void> {
     const book = this.resolveBook(sessionId);
     useBusyState().retain();
     try {
@@ -614,7 +614,7 @@ export class BookStore {
     }
   }
 
-  removeMove(sfen: string, usi: string, sessionId = this.activeBookId): void {
+  removeMove(sfen: string, usi: string, sessionId: string | undefined): void {
     let book: BookSessionStore;
     try {
       book = this.resolveBook(sessionId);
@@ -630,7 +630,7 @@ export class BookStore {
       .finally(() => useBusyState().release());
   }
 
-  updateMoveOrder(sfen: string, usi: string, order: number, sessionId = this.activeBookId): void {
+  updateMoveOrder(sfen: string, usi: string, order: number, sessionId: string | undefined): void {
     let book: BookSessionStore;
     try {
       book = this.resolveBook(sessionId);
@@ -646,18 +646,14 @@ export class BookStore {
       .finally(() => useBusyState().release());
   }
 
-  async searchMoves(sfen: string, sessionId = this.activeBookId): Promise<BookMove[]> {
-    return this.resolveBook(sessionId).searchMoves(sfen);
-  }
-
   async searchMovesBatch(
     sfens: string[],
-    sessionId = this.activeBookId,
+    sessionId: string | undefined,
   ): Promise<Map<string, BookMove[]>> {
     return this.resolveBook(sessionId).searchMovesBatch(sfens);
   }
 
-  importBookMoves(settings: BookImportSettings, sessionId = this.activeBookId): void {
+  importBookMoves(settings: BookImportSettings, sessionId: string | undefined): void {
     let book: BookSessionStore;
     try {
       book = this.resolveBook(sessionId);

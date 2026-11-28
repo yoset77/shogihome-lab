@@ -169,7 +169,7 @@ const removeBookMove = (move: Move) => {
 };
 
 const updateBookMoveOrder = (move: Move, order: number) => {
-  bookStore.updateMoveOrder(store.record.position.sfen, move.usi, order);
+  bookStore.updateMoveOrder(store.record.position.sfen, move.usi, order, bookStore.activeBookId);
 };
 
 const onEditBookMove = async (data: EditResult) => {
@@ -181,6 +181,7 @@ const onEditBookMove = async (data: EditResult) => {
       editingData.value.sfen,
       {
         usi: editingData.value.usi,
+        usi2: editingData.value.usi2,
         ...data,
       },
       editingData.value.bookId,

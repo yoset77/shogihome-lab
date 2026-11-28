@@ -174,6 +174,7 @@ const onEditBookMove = async (data: EditResult) => {
       editingData.value.sfen,
       {
         usi: editingData.value.usi,
+        usi2: editingData.value.usi2,
         ...data,
       },
       editingData.value.bookId,
