@@ -13,6 +13,12 @@ import { useToastStore } from "./toast.js";
 import { ImmutableRecord } from "tsshogi";
 import { reactive, UnwrapNestedRefs } from "vue";
 
+export type DisplayedBookMove = BookMoveEx & {
+  source: { sfen: string; usi: string; usi2?: string };
+};
+
+type BookSearchResult = { sfen: string; moves: BookMove[]; flipped: boolean };
+
 function getBookFormatByPath(path: string): BookFormat {
   const lowerPath = path.toLowerCase();
   if (lowerPath.endsWith(".bin")) {
@@ -72,7 +78,7 @@ function flipMove(move: BookMove): BookMove {
 
 export class BookSessionStore {
   path: string | undefined;
-  moves: BookMoveEx[] = [];
+  moves: DisplayedBookMove[] = [];
   closing = false;
   private closed = false;
   private dirty = false;
@@ -131,9 +137,9 @@ export class BookSessionStore {
     const sfen = record.position.sfen;
     const isCurrent = () =>
       !this.closed && reloadVersion === this.reloadVersion && sfen === record.position.sfen;
-    let moves: BookMove[];
+    let result: BookSearchResult;
     try {
-      moves = await this.searchMoves(sfen);
+      result = await this.searchPosition(sfen);
     } catch (error) {
       if (isCurrent()) this.moves = [];
       throw error;
@@ -141,7 +147,8 @@ export class BookSessionStore {
     if (!isCurrent()) {
       return;
     }
-    this.moves = moves.map((bookMove) => {
+    this.moves = result.moves.map((sourceMove) => {
+      const bookMove = result.flipped ? flipMove(sourceMove) : sourceMove;
       const position = record.position.clone();
       const move = position.createMoveByUSI(bookMove.usi);
       let repetition = 0;
@@ -149,7 +156,11 @@ export class BookSessionStore {
         position.doMove(move);
         repetition = record.getRepetitionCount(position);
       }
-      return { ...bookMove, repetition } as BookMoveEx;
+      return {
+        ...bookMove,
+        repetition,
+        source: { sfen: result.sfen, usi: sourceMove.usi, usi2: sourceMove.usi2 },
+      };
     });
   }
 
@@ -159,14 +170,24 @@ export class BookSessionStore {
   }
 
   async searchMoves(sfen: string): Promise<BookMove[]> {
+    const { moves, flipped } = await this.searchPosition(sfen);
+    return flipped ? moves.map(flipMove) : moves;
+  }
+
+  private async searchPosition(sfen: string): Promise<BookSearchResult> {
     this.ensureUsable();
     if (!this.sessionId && !this.path) await this.ensureBookFormat();
     const moves = await api.searchBookMoves(sfen, this.sessionId);
     if (moves.length !== 0 || !useAppSettings().flippedBook) {
-      return moves;
+      return { sfen, moves, flipped: false };
     }
     this.ensureUsable();
-    return (await api.searchBookMoves(flippedSFEN(sfen), this.sessionId)).map(flipMove);
+    const flippedSfen = flippedSFEN(sfen);
+    return {
+      sfen: flippedSfen,
+      moves: await api.searchBookMoves(flippedSfen, this.sessionId),
+      flipped: true,
+    };
   }
 
   async searchMovesBatch(sfens: string[]): Promise<Map<string, BookMove[]>> {
@@ -368,7 +389,7 @@ export class BookStore {
     return this.activeBook.path;
   }
 
-  get moves(): BookMoveEx[] {
+  get moves(): DisplayedBookMove[] {
     return this.activeBook.moves;
   }
 

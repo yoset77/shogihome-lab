@@ -22,7 +22,7 @@
 <script setup lang="ts">
 import { t } from "@/common/i18n";
 import { useStore } from "@/renderer/store";
-import { BookSession } from "@/renderer/store/book";
+import type { BookSession, DisplayedBookMove } from "@/renderer/store/book";
 import BookView from "@/renderer/view/primitive/BookView.vue";
 import { Move } from "tsshogi";
 
@@ -35,9 +35,9 @@ const emit = defineEmits<{
   activate: [sessionId?: string];
   close: [sessionId?: string];
   play: [move: Move];
-  edit: [book: BookSession, move: Move];
-  remove: [book: BookSession, move: Move];
-  order: [book: BookSession, move: Move, order: number];
+  edit: [book: BookSession, move: Move, bookMove: DisplayedBookMove];
+  remove: [book: BookSession, move: Move, bookMove: DisplayedBookMove];
+  order: [book: BookSession, bookMove: DisplayedBookMove, order: number];
 }>();
 
 const store = useStore();
@@ -60,19 +60,19 @@ const onPlay = (move: Move) => {
   emit("play", move);
 };
 
-const onEdit = (move: Move) => {
+const onEdit = (move: Move, bookMove: DisplayedBookMove) => {
   activate();
-  emit("edit", props.book, move);
+  emit("edit", props.book, move, bookMove);
 };
 
-const onRemove = (move: Move) => {
+const onRemove = (move: Move, bookMove: DisplayedBookMove) => {
   activate();
-  emit("remove", props.book, move);
+  emit("remove", props.book, move, bookMove);
 };
 
-const onOrder = (move: Move, order: number) => {
+const onOrder = (bookMove: DisplayedBookMove, order: number) => {
   activate();
-  emit("order", props.book, move, order);
+  emit("order", props.book, bookMove, order);
 };
 </script>
 

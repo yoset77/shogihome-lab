@@ -2,6 +2,7 @@ import api, { API } from "@/renderer/ipc/api";
 import { BookSessionStore, BookStore } from "@/renderer/store/book";
 import { defaultAppSettings } from "@/common/settings/app";
 import { defaultBookImportSettings } from "@/common/settings/book";
+import { flippedSFEN } from "@/common/helpers/sfen";
 import { useAppSettings } from "@/renderer/store/settings";
 import { useConfirmationStore } from "@/renderer/store/confirm";
 import { t } from "@/common/i18n";
@@ -82,6 +83,37 @@ describe("store/book", () => {
     await expect(book.searchMoves(flippedSfen)).resolves.toEqual([{ usi: "2i6i", comment: "foo" }]);
     expect(mockAPI.searchBookMoves).toHaveBeenNthCalledWith(1, flippedSfen, "book");
     expect(mockAPI.searchBookMoves).toHaveBeenNthCalledWith(2, sfen, "book");
+  });
+
+  it("keeps the source coordinates alongside displayed moves", async () => {
+    await useAppSettings().updateAppSettings({ flippedBook: true });
+    const record = new Record();
+    const book = new BookSessionStore("book", "server://book.db");
+    const directSfen = record.position.sfen;
+    const reflectedSfen = flippedSFEN(directSfen);
+    const direct = { usi: "7g7f", usi2: "3c3d", comment: "direct" };
+    const reflected = { usi: "3c3d", usi2: "7g7f", comment: "reflected" };
+    mockAPI.searchBookMoves
+      .mockResolvedValueOnce([direct])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([reflected]);
+
+    await book.reloadBookMoves(record);
+    expect(mockAPI.searchBookMoves).toHaveBeenCalledExactlyOnceWith(directSfen, "book");
+    expect(book.moves).toMatchObject([
+      { ...direct, source: { sfen: directSfen, usi: direct.usi, usi2: direct.usi2 } },
+    ]);
+
+    await book.reloadBookMoves(record);
+    expect(mockAPI.searchBookMoves).toHaveBeenLastCalledWith(reflectedSfen, "book");
+    expect(book.moves).toMatchObject([
+      {
+        usi: direct.usi,
+        usi2: direct.usi2,
+        comment: reflected.comment,
+        source: { sfen: reflectedSfen, usi: reflected.usi, usi2: reflected.usi2 },
+      },
+    ]);
   });
 
   it("reloads every open book after a position change", async () => {

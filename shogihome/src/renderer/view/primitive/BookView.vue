@@ -26,14 +26,14 @@
           </tr>
         </thead>
         <tbody>
-          <tr v-for="(entry, index) of moveList" :key="entry.usi">
+          <tr v-for="(entry, index) of moveList" :key="entry.bookMove.usi">
             <td class="order">
               <select
                 v-if="editable"
                 :value="index"
                 @change="
                   (elem) =>
-                    emit('order', entry.move, Number((elem.target as HTMLSelectElement).value))
+                    emit('order', entry.bookMove, Number((elem.target as HTMLSelectElement).value))
                 "
               >
                 <option v-for="i in moveList.length" :key="`${index}${i}`" :value="i - 1">
@@ -51,23 +51,23 @@
               </button>
             </td>
             <td v-show="editable" class="menu">
-              <button @click="emit('edit', entry.move)">
+              <button @click="emit('edit', entry.move, entry.bookMove)">
                 <Icon :icon="IconType.EDIT" />
               </button>
             </td>
             <td v-show="editable" class="menu">
-              <button @click="emit('remove', entry.move)">
+              <button @click="emit('remove', entry.move, entry.bookMove)">
                 <Icon :icon="IconType.TRASH" />
               </button>
             </td>
             <td v-if="props.format !== 'sbk'" class="number">
-              <span>{{ entry.score }}</span>
+              <span>{{ entry.bookMove.score }}</span>
             </td>
             <td v-if="props.format === 'yane2016' || props.format === 'ybb'" class="number">
-              <span>{{ entry.depth }}</span>
+              <span>{{ entry.bookMove.depth }}</span>
             </td>
             <td v-if="props.format !== 'ybb'" class="number">
-              <span>{{ entry.count }}</span>
+              <span>{{ entry.bookMove.count }}</span>
             </td>
             <td v-if="props.format !== 'ybb'" class="number small">
               <span v-if="entry.percentage !== undefined">({{ entry.percentage }}%)</span>
@@ -79,8 +79,10 @@
                 :class="entry.evaluationClass"
                 >{{ entry.evaluationLabel }}</span
               >
-              <span v-if="entry.repetition" class="in-comment-label">{{ t.repetition }}</span>
-              <span>{{ entry.comment }}</span>
+              <span v-if="entry.bookMove.repetition" class="in-comment-label">
+                {{ t.repetition }}
+              </span>
+              <span>{{ entry.bookMove.comment }}</span>
             </td>
           </tr>
         </tbody>
@@ -90,7 +92,8 @@
 </template>
 
 <script setup lang="ts">
-import { BookFormat, BookMoveEx, SbkMoveEvaluation } from "@/common/book";
+import { BookFormat, SbkMoveEvaluation } from "@/common/book";
+import type { DisplayedBookMove } from "@/renderer/store/book";
 import { formatMove, ImmutablePosition, Move } from "tsshogi";
 import { computed, onUpdated, PropType, ref } from "vue";
 import Icon from "@/renderer/view/primitive/Icon.vue";
@@ -111,7 +114,7 @@ const props = defineProps({
     required: true,
   },
   moves: {
-    type: Array as PropType<BookMoveEx[]>,
+    type: Array as PropType<DisplayedBookMove[]>,
     required: true,
   },
   opacity: {
@@ -143,9 +146,9 @@ const props = defineProps({
 
 const emit = defineEmits<{
   play: [move: Move];
-  edit: [move: Move];
-  remove: [move: Move];
-  order: [move: Move, order: number];
+  edit: [move: Move, bookMove: DisplayedBookMove];
+  remove: [move: Move, bookMove: DisplayedBookMove];
+  order: [bookMove: DisplayedBookMove, order: number];
 }>();
 
 const evaluationLabels: Partial<Record<number, string>> = {
@@ -175,18 +178,13 @@ const moveList = computed(() => {
       const evaluationClass = entry.evaluation ? evaluationClasses[entry.evaluation] : undefined;
       list.push({
         move,
-        usi: entry.usi,
-        score: entry.score,
-        depth: entry.depth,
-        count: entry.count,
+        bookMove: entry,
         percentage:
           entry.count !== undefined && totalCount > 0
             ? Math.round((entry.count / totalCount) * 100)
             : undefined,
-        comment: entry.comment,
         evaluationLabel,
         evaluationClass,
-        repetition: entry.repetition,
       });
     }
   }

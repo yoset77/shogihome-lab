@@ -58,10 +58,10 @@
 </template>
 
 <script setup lang="ts">
-import { BookFormat, BookMove } from "@/common/book";
+import { BookFormat } from "@/common/book";
 import { AppState } from "@/common/control/state";
 import { useStore } from "@/renderer/store";
-import { BookSession, useBookStore } from "@/renderer/store/book";
+import { type BookSession, type DisplayedBookMove, useBookStore } from "@/renderer/store/book";
 import { computed, ref } from "vue";
 import BookMoveDialog, { Result as EditResult } from "@/renderer/view/dialog/BookMoveDialog.vue";
 import { formatMove, Move } from "tsshogi";
@@ -80,8 +80,7 @@ const isBookOperational = computed(
   () => store.appState === AppState.NORMAL && bookStore.hasActiveBook,
 );
 const editingData = ref<
-  BookMove & {
-    sfen: string;
+  DisplayedBookMove & {
     move: string;
     bookId?: string;
     bookPath?: string;
@@ -135,34 +134,30 @@ const playBookMove = (move: Move) => {
   }
 };
 
-const editBookMove = (book: BookSession, move: Move) => {
-  const target = book.moves.find((bm) => bm.usi === move.usi);
-  if (!target) {
-    return;
-  }
+const editBookMove = (book: BookSession, move: Move, bookMove: DisplayedBookMove) => {
   editingData.value = {
-    sfen: store.record.position.sfen,
     move: formatMove(store.record.position, move),
     bookId: book.sessionId,
     bookPath: book.path,
     format: book.format,
-    ...target,
+    ...bookMove,
   };
 };
 
-const removeBookMove = (book: BookSession, move: Move) => {
-  const sfen = store.record.position.sfen;
+const removeBookMove = (book: BookSession, move: Move, bookMove: DisplayedBookMove) => {
+  const { sfen, usi } = bookMove.source;
   const name = formatMove(store.record.position, move);
   useConfirmationStore().show({
     message: t.doYouReallyWantToRemoveBookMove(name),
     onOk: () => {
-      bookStore.removeMove(sfen, move.usi, book.sessionId);
+      bookStore.removeMove(sfen, usi, book.sessionId);
     },
   });
 };
 
-const updateBookMoveOrder = (book: BookSession, move: Move, order: number) => {
-  bookStore.updateMoveOrder(store.record.position.sfen, move.usi, order, book.sessionId);
+const updateBookMoveOrder = (book: BookSession, bookMove: DisplayedBookMove, order: number) => {
+  const { sfen, usi } = bookMove.source;
+  bookStore.updateMoveOrder(sfen, usi, order, book.sessionId);
 };
 
 const onEditBookMove = async (data: EditResult) => {
@@ -170,15 +165,8 @@ const onEditBookMove = async (data: EditResult) => {
     return;
   }
   try {
-    await bookStore.updateMove(
-      editingData.value.sfen,
-      {
-        usi: editingData.value.usi,
-        usi2: editingData.value.usi2,
-        ...data,
-      },
-      editingData.value.bookId,
-    );
+    const { sfen, ...move } = editingData.value.source;
+    await bookStore.updateMove(sfen, { ...move, ...data }, editingData.value.bookId);
     editingData.value = undefined;
   } catch (e) {
     useErrorStore().add(e);
