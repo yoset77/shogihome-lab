@@ -1,13 +1,15 @@
 import { flushPromises, shallowMount } from "@vue/test-utils";
 import { Record } from "tsshogi";
 import { defaultBookImportSettings } from "@/common/settings/book";
+import { flippedSFEN } from "@/common/helpers/sfen";
 import { t } from "@/common/i18n";
+import type { BookStore } from "@/renderer/store/book";
 import { useConfirmationStore } from "@/renderer/store/confirm";
 import AddBookMovesDialog from "@/renderer/view/dialog/AddBookMovesDialog.vue";
 
 const mocks = vi.hoisted(() => ({
   record: {} as { record: Record },
-  searchMovesBatch: vi.fn(),
+  searchMovesBatch: vi.fn<BookStore["searchMovesBatch"]>(),
   updateMove: vi.fn(),
   updateMoves: vi.fn(),
   success: vi.fn(),
@@ -49,8 +51,23 @@ describe("AddBookMovesDialog", () => {
     mocks.record.record = record;
     mocks.searchMovesBatch.mockResolvedValue(
       new Map([
-        [positions[0], [{ usi: "7g7f", comment: "already registered" }]],
-        [positions[2], [{ usi: "2g2f", comment: "keep", score: 50 }]],
+        [
+          positions[0],
+          {
+            sfen: positions[0],
+            moves: [{ usi: "7g7f", comment: "already registered" }],
+            flipped: false,
+          },
+        ],
+        [positions[1], { sfen: positions[1], moves: [], flipped: false }],
+        [
+          positions[2],
+          {
+            sfen: positions[2],
+            moves: [{ usi: "2g2f", comment: "keep", score: 50 }],
+            flipped: false,
+          },
+        ],
       ]),
     );
   });
@@ -77,6 +94,73 @@ describe("AddBookMovesDialog", () => {
     expect(mocks.success).toHaveBeenCalledExactlyOnceWith(t.importedMoves(2));
     wrapper.unmount();
   });
+
+  it.each(["single", "batch"] as const)(
+    "registers new and existing moves at the reflected positions (%s)",
+    async (mode) => {
+      const newMoveSfen = flippedSFEN(positions[1]);
+      const sourceSfen = flippedSFEN(positions[2]);
+      mocks.searchMovesBatch.mockResolvedValueOnce(
+        new Map([
+          [positions[0], { sfen: positions[0], moves: [], flipped: false }],
+          [
+            positions[1],
+            {
+              sfen: newMoveSfen,
+              moves: [{ usi: "2g2f", comment: "another candidate" }],
+              flipped: true,
+            },
+          ],
+          [
+            positions[2],
+            {
+              sfen: sourceSfen,
+              moves: [{ usi: "8c8d", usi2: "2g2f", comment: "keep", count: 4, score: 50 }],
+              flipped: true,
+            },
+          ],
+        ]),
+      );
+      const wrapper = mountDialog();
+      await flushPromises();
+
+      const registered = { usi: "7g7f", comment: "" };
+      const updated = {
+        usi: "8c8d",
+        usi2: "2g2f",
+        comment: "keep",
+        count: 4,
+        score: 200,
+        depth: 22,
+      };
+      if (mode === "single") {
+        const register = wrapper.get(".move-list tr:nth-child(2) button");
+        expect(register.text()).toBe(t.register);
+        await register.trigger("click");
+
+        const update = wrapper.get(".move-list tr:last-child button");
+        expect(update.text()).toBe(t.update);
+        await update.trigger("click");
+        expect(mocks.updateMove.mock.calls).toEqual([
+          [newMoveSfen, registered, "test-session"],
+          [sourceSfen, updated, "test-session"],
+        ]);
+      } else {
+        await wrapper.get(".register-all").trigger("click");
+        useConfirmationStore().ok();
+        await flushPromises();
+        expect(mocks.updateMoves).toHaveBeenCalledExactlyOnceWith(
+          [
+            { sfen: positions[0], move: { usi: "7g7f", comment: "" } },
+            { sfen: newMoveSfen, move: registered },
+            { sfen: sourceSfen, move: updated },
+          ],
+          "test-session",
+        );
+      }
+      wrapper.unmount();
+    },
+  );
 
   it("leaves every move eligible and does not show success if the batch fails", async () => {
     const failure = new Error("batch failed");

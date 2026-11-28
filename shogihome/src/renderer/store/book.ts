@@ -17,6 +17,7 @@ export type DisplayedBookMove = BookMoveEx & {
   source: { sfen: string; usi: string; usi2?: string };
 };
 
+// The SFEN and moves are in the book's stored orientation.
 type BookSearchResult = { sfen: string; moves: BookMove[]; flipped: boolean };
 
 function getBookFormatByPath(path: string): BookFormat {
@@ -190,22 +191,23 @@ export class BookSessionStore {
     };
   }
 
-  async searchMovesBatch(sfens: string[]): Promise<Map<string, BookMove[]>> {
+  async searchMovesBatch(sfens: string[]): Promise<Map<string, BookSearchResult>> {
     this.ensureUsable();
     if (!this.sessionId && !this.path) await this.ensureBookFormat();
-    const querySfens = [...sfens];
-    if (useAppSettings().flippedBook) {
-      sfens.forEach((sfen) => querySfens.push(flippedSFEN(sfen)));
-    }
-    const results = await api.searchBookMovesBatch(querySfens, this.sessionId);
+    const flippedSfens = useAppSettings().flippedBook ? sfens.map(flippedSFEN) : [];
+    const results = await api.searchBookMovesBatch([...sfens, ...flippedSfens], this.sessionId);
     const resultMap = new Map(results.map((result) => [result.sfen, result.moves]));
-    return new Map(
-      sfens.map((sfen) => {
-        const moves = resultMap.get(sfen) || [];
-        if (moves.length !== 0 || !useAppSettings().flippedBook) {
-          return [sfen, moves];
+    return new Map<string, BookSearchResult>(
+      sfens.map((sfen, index) => {
+        const moves = resultMap.get(sfen) ?? [];
+        const flippedSfen = flippedSfens[index];
+        if (moves.length === 0 && flippedSfen !== undefined) {
+          const flippedMoves = resultMap.get(flippedSfen);
+          if (flippedMoves?.length) {
+            return [sfen, { sfen: flippedSfen, moves: flippedMoves, flipped: true }];
+          }
         }
-        return [sfen, (resultMap.get(flippedSFEN(sfen)) || []).map(flipMove)];
+        return [sfen, { sfen, moves, flipped: false }];
       }),
     );
   }
@@ -670,7 +672,7 @@ export class BookStore {
   async searchMovesBatch(
     sfens: string[],
     sessionId: string | undefined,
-  ): Promise<Map<string, BookMove[]>> {
+  ): Promise<Map<string, BookSearchResult>> {
     return this.resolveBook(sessionId).searchMovesBatch(sfens);
   }
 
