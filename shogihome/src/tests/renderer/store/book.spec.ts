@@ -116,6 +116,41 @@ describe("store/book", () => {
     ]);
   });
 
+  it("uses the reflected position only when a batch search finds moves there and none directly", async () => {
+    await useAppSettings().updateAppSettings({ flippedBook: true });
+    const record = new Record();
+    const startSfen = record.position.sfen;
+    const flippedStartSfen = flippedSFEN(startSfen);
+    record.append(record.position.createMoveByUSI("7g7f")!);
+    const emptySfen = record.position.sfen;
+    const flippedEmptySfen = flippedSFEN(emptySfen);
+    const direct = { usi: "8a4a", comment: "direct" };
+    const reflected = { usi: "3c3d", usi2: "7g7f", comment: "reflected" };
+    mockAPI.searchBookMovesBatch.mockResolvedValueOnce([
+      { sfen, moves: [direct] },
+      { sfen: startSfen, moves: [] },
+      { sfen: emptySfen, moves: [] },
+      { sfen: flippedSfen, moves: [{ usi: "4a4b", comment: "not selected" }] },
+      { sfen: flippedStartSfen, moves: [reflected] },
+      { sfen: flippedEmptySfen, moves: [] },
+    ]);
+    const book = new BookSessionStore("book", "server://book.db");
+
+    const results = await book.searchMovesBatch([sfen, startSfen, emptySfen]);
+
+    expect(mockAPI.searchBookMovesBatch).toHaveBeenCalledExactlyOnceWith(
+      [sfen, startSfen, emptySfen, flippedSfen, flippedStartSfen, flippedEmptySfen],
+      "book",
+    );
+    expect(results.get(sfen)).toEqual({ sfen, moves: [direct], flipped: false });
+    expect(results.get(startSfen)).toEqual({
+      sfen: flippedStartSfen,
+      moves: [reflected],
+      flipped: true,
+    });
+    expect(results.get(emptySfen)).toEqual({ sfen: emptySfen, moves: [], flipped: false });
+  });
+
   it("reloads every open book after a position change", async () => {
     vi.useFakeTimers();
     mockAPI.openBookAsNewSession.mockResolvedValueOnce("first").mockResolvedValueOnce("second");

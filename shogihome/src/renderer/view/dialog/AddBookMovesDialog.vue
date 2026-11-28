@@ -144,6 +144,7 @@ import { useBookStore } from "@/renderer/store/book";
 import { RecordCustomData } from "@/common/record/types";
 import { useErrorStore } from "@/renderer/store/error";
 import { BookMove } from "@/common/book";
+import { flippedUSIMove } from "@/common/helpers/sfen";
 import HorizontalSelector from "@/renderer/view/primitive/HorizontalSelector.vue";
 import ToggleButton from "@/renderer/view/primitive/ToggleButton.vue";
 import api from "@/renderer/ipc/api";
@@ -274,7 +275,7 @@ const setupInMemoryList = async () => {
     }
   });
 
-  const bookMovesMap = await bookStore.searchMovesBatch(Array.from(sfens), bookSessionId);
+  const bookPositions = await bookStore.searchMovesBatch(Array.from(sfens), bookSessionId);
 
   for (const { node, sfen } of nodes) {
     if (!node.isFirstBranch) {
@@ -282,8 +283,9 @@ const setupInMemoryList = async () => {
     }
     const position = Position.newBySFEN(sfen) as Position;
     const move = node.move as Move;
-    const bookMoves = bookMovesMap.get(sfen) || [];
-    const book = bookMoves.find((book) => book.usi === move.usi);
+    const bookPosition = bookPositions.get(sfen);
+    const targetUsi = bookPosition?.flipped ? flippedUSIMove(move.usi) : move.usi;
+    const book = bookPosition?.moves.find((candidate) => candidate.usi === targetUsi);
     const customData = node.customData ? (node.customData as RecordCustomData) : undefined;
     const searchInfo = customData?.researchInfo || customData?.playerSearchInfo;
     const score =
@@ -294,15 +296,15 @@ const setupInMemoryList = async () => {
     inMemoryList.value.push({
       type: "move",
       ply: node.ply,
-      sfen,
-      book: book || { usi: move.usi, comment: "" },
+      sfen: bookPosition?.sfen ?? sfen,
+      book: book ?? { usi: targetUsi, comment: "" },
       text: formatMove(position, move),
       score,
       depth,
       scoreUpdatable:
         score !== undefined &&
         (score !== book?.score || (!!depth && (!book.depth || depth > book.depth))),
-      exists: bookMoves.some((book) => book.usi === move.usi),
+      exists: !!book,
       last: node === store.record.current,
     });
   }
