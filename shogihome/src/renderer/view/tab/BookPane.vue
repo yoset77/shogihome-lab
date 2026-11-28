@@ -63,12 +63,12 @@
 </template>
 
 <script setup lang="ts">
-import { BookFormat, BookMove } from "@/common/book";
+import { BookFormat } from "@/common/book";
 import { RectSize } from "@/common/assets/geometry";
 import { AppState } from "@/common/control/state";
 import { t } from "@/common/i18n";
 import { useStore } from "@/renderer/store";
-import { useBookStore } from "@/renderer/store/book";
+import { type DisplayedBookMove, useBookStore } from "@/renderer/store/book";
 import BookView from "@/renderer/view/primitive/BookView.vue";
 import { formatMove, Move } from "tsshogi";
 import { computed, ref } from "vue";
@@ -92,8 +92,7 @@ const appSettings = useAppSettings();
 const isBookOperational = computed(() => store.appState === AppState.NORMAL);
 const bookEditable = computed(() => bookStore.hasActiveBook);
 const editingData = ref<
-  BookMove & {
-    sfen: string;
+  DisplayedBookMove & {
     move: string;
     bookId?: string;
     bookPath?: string;
@@ -141,35 +140,31 @@ const onUpdateFlippedBook = (value: boolean) => {
   });
 };
 
-const editBookMove = (move: Move) => {
-  const target = bookStore.moves.find((bm) => bm.usi === move.usi);
-  if (!target) {
-    return;
-  }
+const editBookMove = (move: Move, bookMove: DisplayedBookMove) => {
   editingData.value = {
-    sfen: store.record.position.sfen,
     move: formatMove(store.record.position, move),
     bookId: bookStore.activeBookId,
     bookPath: bookStore.path,
     format: bookStore.format,
-    ...target,
+    ...bookMove,
   };
 };
 
-const removeBookMove = (move: Move) => {
-  const sfen = store.record.position.sfen;
+const removeBookMove = (move: Move, bookMove: DisplayedBookMove) => {
+  const { sfen, usi } = bookMove.source;
   const bookId = bookStore.activeBookId;
   const name = formatMove(store.record.position, move);
   useConfirmationStore().show({
     message: t.doYouReallyWantToRemoveBookMove(name),
     onOk: () => {
-      bookStore.removeMove(sfen, move.usi, bookId);
+      bookStore.removeMove(sfen, usi, bookId);
     },
   });
 };
 
-const updateBookMoveOrder = (move: Move, order: number) => {
-  bookStore.updateMoveOrder(store.record.position.sfen, move.usi, order, bookStore.activeBookId);
+const updateBookMoveOrder = (bookMove: DisplayedBookMove, order: number) => {
+  const { sfen, usi } = bookMove.source;
+  bookStore.updateMoveOrder(sfen, usi, order, bookStore.activeBookId);
 };
 
 const onEditBookMove = async (data: EditResult) => {
@@ -177,15 +172,8 @@ const onEditBookMove = async (data: EditResult) => {
     return;
   }
   try {
-    await bookStore.updateMove(
-      editingData.value.sfen,
-      {
-        usi: editingData.value.usi,
-        usi2: editingData.value.usi2,
-        ...data,
-      },
-      editingData.value.bookId,
-    );
+    const { sfen, ...move } = editingData.value.source;
+    await bookStore.updateMove(sfen, { ...move, ...data }, editingData.value.bookId);
     editingData.value = undefined;
   } catch (e) {
     useErrorStore().add(e);

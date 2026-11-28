@@ -88,19 +88,21 @@ describe("BookComparisonColumn", () => {
       closing: false,
       isUnsaved: false,
     };
-    const move = new Record().position.createMoveByUSI("7g7f")!;
+    const position = new Record().position;
+    const move = position.createMoveByUSI("7g7f")!;
+    const bookMove = { usi: move.usi, comment: "", source: { sfen: position.sfen, usi: move.usi } };
     const wrapper = shallowMount(BookComparisonColumn, {
       props: { book, active: false },
     });
     const bookView = wrapper.getComponent(BookView);
 
-    bookView.vm.$emit("edit", move);
-    bookView.vm.$emit("remove", move);
-    bookView.vm.$emit("order", move, 1);
+    bookView.vm.$emit("edit", move, bookMove);
+    bookView.vm.$emit("remove", move, bookMove);
+    bookView.vm.$emit("order", bookMove, 1);
 
-    expect(wrapper.emitted("edit")).toEqual([[book, move]]);
-    expect(wrapper.emitted("remove")).toEqual([[book, move]]);
-    expect(wrapper.emitted("order")).toEqual([[book, move, 1]]);
+    expect(wrapper.emitted("edit")).toEqual([[book, move, bookMove]]);
+    expect(wrapper.emitted("remove")).toEqual([[book, move, bookMove]]);
+    expect(wrapper.emitted("order")).toEqual([[book, bookMove, 1]]);
     wrapper.unmount();
   });
 });

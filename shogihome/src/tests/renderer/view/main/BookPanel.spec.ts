@@ -6,12 +6,21 @@ import BookPanel from "@/renderer/view/main/BookPanel.vue";
 import BookComparisonColumn from "@/renderer/view/main/BookComparisonColumn.vue";
 import BookMoveDialog from "@/renderer/view/dialog/BookMoveDialog.vue";
 
-const { newBook, storeMock, confirmationShowMock, bookStoreMock } = vi.hoisted(() => {
+const { existingBook, newBook, storeMock, confirmationShowMock, bookStoreMock } = vi.hoisted(() => {
+  const sfen = "lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b - 1";
   const existingBook = {
     sessionId: "existing",
     path: "server://existing.db",
     format: "yane2016" as const,
-    moves: [{ usi: "7g7f", comment: "existing", repetition: 0 }],
+    moves: [
+      {
+        usi: "7g7f",
+        usi2: "3c3d",
+        comment: "existing",
+        repetition: 0,
+        source: { sfen: sfen.replace(" b ", " w "), usi: "3c3d", usi2: "7g7f" },
+      },
+    ],
     closing: false,
     isUnsaved: false,
   };
@@ -19,12 +28,21 @@ const { newBook, storeMock, confirmationShowMock, bookStoreMock } = vi.hoisted((
     sessionId: undefined,
     path: undefined,
     format: "yane2016" as const,
-    moves: [{ usi: "7g7f", usi2: "3c3d", comment: "new", repetition: 0 }],
+    moves: [
+      {
+        usi: "7g7f",
+        usi2: "3c3d",
+        comment: "new",
+        repetition: 0,
+        source: { sfen, usi: "7g7f", usi2: "3c3d" },
+      },
+    ],
     closing: false,
     isUnsaved: false,
   };
   const confirmationShowMock = vi.fn();
   return {
+    existingBook,
     newBook,
     storeMock: {
       appState: "normal",
@@ -78,26 +96,31 @@ describe("BookPanel", () => {
     storeMock.appState = "normal";
   });
 
-  it("edits a move in the session belonging to the operated column", async () => {
-    const wrapper = shallowMount(BookPanel);
-    const columns = wrapper.findAllComponents(BookComparisonColumn);
-    const move = storeMock.record.position.createMoveByUSI("7g7f")!;
+  it.each([existingBook, newBook])(
+    "edits the original move and preserves the reply ($path)",
+    async (book) => {
+      const wrapper = shallowMount(BookPanel);
+      const columns = wrapper.findAllComponents(BookComparisonColumn);
+      const move = storeMock.record.position.createMoveByUSI("7g7f")!;
+      const bookMove = book.moves[0];
 
-    columns[1].vm.$emit("edit", newBook, move);
-    await nextTick();
-    const dialog = wrapper.getComponent(BookMoveDialog);
-    expect(dialog.props("comment")).toBe("new");
+      columns[book === existingBook ? 0 : 1].vm.$emit("edit", book, move, bookMove);
+      await nextTick();
+      const dialog = wrapper.getComponent(BookMoveDialog);
+      expect(dialog.props("comment")).toBe(bookMove.comment);
 
-    dialog.vm.$emit("ok", { comment: "updated" });
-    await vi.waitFor(() =>
-      expect(bookStoreMock.updateMove).toHaveBeenCalledWith(
-        storeMock.record.position.sfen,
-        { usi: "7g7f", usi2: "3c3d", comment: "updated" },
-        undefined,
-      ),
-    );
-    wrapper.unmount();
-  });
+      dialog.vm.$emit("ok", { comment: "updated" });
+      const { sfen, usi, usi2 } = bookMove.source;
+      await vi.waitFor(() =>
+        expect(bookStoreMock.updateMove).toHaveBeenCalledWith(
+          sfen,
+          { usi, usi2, comment: "updated" },
+          book.sessionId,
+        ),
+      );
+      wrapper.unmount();
+    },
+  );
 
   it("submits a selected book move to the server-owned game", () => {
     storeMock.appState = "game";
@@ -108,35 +131,35 @@ describe("BookPanel", () => {
     wrapper.unmount();
   });
 
-  it("removes a move from the session belonging to the operated column", () => {
+  it("removes a reflected move from its original position", () => {
     const wrapper = shallowMount(BookPanel);
     const columns = wrapper.findAllComponents(BookComparisonColumn);
     const move = storeMock.record.position.createMoveByUSI("7g7f")!;
 
-    columns[1].vm.$emit("remove", newBook, move);
+    const bookMove = existingBook.moves[0];
+    columns[0].vm.$emit("remove", existingBook, move, bookMove);
     const confirmation = confirmationShowMock.mock.calls[0][0] as { onOk: () => void };
     confirmation.onOk();
 
     expect(bookStoreMock.removeMove).toHaveBeenCalledWith(
-      storeMock.record.position.sfen,
-      move.usi,
-      undefined,
+      bookMove.source.sfen,
+      "3c3d",
+      existingBook.sessionId,
     );
     wrapper.unmount();
   });
 
-  it("orders a move in the session belonging to the operated column", () => {
+  it("orders a reflected move in its original position", () => {
     const wrapper = shallowMount(BookPanel);
     const columns = wrapper.findAllComponents(BookComparisonColumn);
-    const move = storeMock.record.position.createMoveByUSI("7g7f")!;
-
-    columns[1].vm.$emit("order", newBook, move, 0);
+    const bookMove = existingBook.moves[0];
+    columns[0].vm.$emit("order", existingBook, bookMove, 0);
 
     expect(bookStoreMock.updateMoveOrder).toHaveBeenCalledWith(
-      storeMock.record.position.sfen,
-      move.usi,
+      bookMove.source.sfen,
+      "3c3d",
       0,
-      undefined,
+      existingBook.sessionId,
     );
     wrapper.unmount();
   });
