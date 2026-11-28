@@ -748,6 +748,8 @@ export const vi: Texts = {
   serverBookImportBusy: "Đang nhập một định thức khác.",
   serverBookNotOrdered: "Định thức không được sắp xếp theo vị trí.",
   serverBookTooLarge: "Tệp SBK quá lớn.",
+  serverBookPositionTooLarge:
+    "Dữ liệu khai cuộc của thế cờ này quá lớn để tra cứu ở chế độ on-the-fly.",
   serverYbbExpansionLimit:
     "Tổng dữ liệu nước đi được tham chiếu trong YBB vượt quá kích thước vùng nước đi của tệp.",
   serverInvalidBookImportSource: "Nguồn nhập định thức không hợp lệ.",

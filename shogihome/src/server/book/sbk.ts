@@ -974,10 +974,11 @@ async function storeSbkBookOnTheFly(
       newSfens.add(sfen);
     }
   }
-  for (const [sfen] of book.entries) {
-    if (!inMemoryRef.has(sfen) && newSfens.has(sfen)) {
-      rootSfens.add(sfen);
-    }
+  const unreached = new Set<string>();
+  for (const sfen of book.entries.keys()) {
+    if (!newSfens.has(sfen)) continue;
+    unreached.add(sfen);
+    if (!inMemoryRef.has(sfen)) rootSfens.add(sfen);
   }
 
   const newSfenToId = new Map<string, number>();
@@ -987,8 +988,10 @@ async function storeSbkBookOnTheFly(
   }
 
   const sfenAndUsiToNextId = new Map<string, Map<string, number>>();
+  const nextNewSfensByEdit = new Map<string, string[]>();
   for (const [sfen, entry] of book.entries) {
     const usiToNextId = new Map<string, number>();
+    const nextNewSfens: string[] = [];
     const sbkEntry = await getBaseEntry(sfen);
     if (sbkEntry) {
       for (const bookMove of sbkEntry.moves) {
@@ -1009,6 +1012,9 @@ async function storeSbkBookOnTheFly(
         }
         const nextSfen = pos.sfen;
         let resolvedNextId = newSfenToId.get(nextSfen);
+        if (resolvedNextId !== undefined && unreached.has(nextSfen)) {
+          nextNewSfens.push(nextSfen);
+        }
         if (resolvedNextId === undefined) {
           const row = searchOnTheFlyRow(nextSfen, book.sbkIndex);
           if (row !== undefined) {
@@ -1025,6 +1031,30 @@ async function storeSbkBookOnTheFly(
       }
     }
     sfenAndUsiToNextId.set(sfen, usiToNextId);
+    if (nextNewSfens.length) nextNewSfensByEdit.set(sfen, nextNewSfens);
+  }
+
+  function markReachable(sfen: string): void {
+    const stack = [sfen];
+    while (stack.length) {
+      const current = stack.pop()!;
+      for (const nextSfen of nextNewSfensByEdit.get(current) ?? []) {
+        if (unreached.delete(nextSfen)) stack.push(nextSfen);
+      }
+    }
+  }
+
+  // A new cycle can have an incoming move at every position and still have no root.
+  for (const sfen of book.entries.keys()) {
+    if (!newSfens.has(sfen) || rootSfens.has(sfen)) {
+      unreached.delete(sfen);
+      if (nextNewSfensByEdit.has(sfen)) markReachable(sfen);
+    }
+  }
+  for (const sfen of unreached) {
+    rootSfens.add(sfen);
+    unreached.delete(sfen);
+    markReachable(sfen);
   }
 
   await writeBytes(

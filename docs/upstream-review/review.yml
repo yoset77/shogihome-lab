@@ -155,6 +155,48 @@ candidates:
       新たにルートになる行以外は未編集局面のバイトコピーを維持する。
 
   - sources:
+      - https://github.com/sunfish-shogi/shogihome/pull/1937
+    summary: On-the-fly SBK保存で既存定跡からたどれない閉路を保持
+    status: closed
+    assessed_lab_sha: 85a22d222ef775a46cd9de1dc7f7de9151adb81f
+    evidence: 別名保存後の再読込と上書き直後のsessionで、追加した4局面が検索できなかった。
+    resolution: 実際に書き出す遷移から到達できない新規局面にPositionを付与。回帰確認はserver/book/index.spec.tsを参照。
+
+  - sources:
+      - https://github.com/sunfish-shogi/shogihome/pull/1928
+    summary: On-the-flyのやねうら王形式で8 KiBを超える局面を読み切る
+    status: closed
+    assessed_lab_sha: 85a22d222ef775a46cd9de1dc7f7de9151adb81f
+    evidence: 検索で後半の指し手とコメントが欠け、同局面の編集後に上書きするとファイルからも失われた。
+    resolution: >-
+      次の局面またはファイル末尾まで読み、In-memoryと同じ規則で指し手とコメントを分類する。
+      局面単位の読み込み上限を超えた場合は部分データを返さず、検索・編集を拒否する。
+      UTF-8コメント・上書き・境界をまたぐ次の局面はserver/bookのindex.spec.tsとyaneuraou.spec.tsで確認。
+
+  - sources:
+      - https://github.com/sunfish-shogi/shogihome/pull/1931
+    summary: やねうら王形式の書き込み開始に失敗した場合に保存エラーを返す
+    status: closed
+    assessed_lab_sha: 85a22d222ef775a46cd9de1dc7f7de9151adb81f
+    evidence: 一時ファイルのopen失敗時にOn-the-fly保存が停止し、両モードで未処理のPromise拒否が発生した。
+    resolution: >-
+      書き込みとstreamの終了を監視し、失敗後のdrain待ちをなくす。
+      両モードの元ファイル・未保存変更の保持、ロック解放、再試行はserver/book/index.spec.tsで確認。
+
+  - sources:
+      - https://github.com/sunfish-shogi/shogihome/commit/abd4be08bdbd3c19743ae36d09acd96de68cf198
+    summary: 定跡の保存・再検索失敗後に古い候補手を消去
+    status: closed
+    assessed_lab_sha: 85a22d222ef775a46cd9de1dc7f7de9151adb81f
+    evidence: >-
+      同じ局面の再検索に失効エラーを返しても、ストアには前回の候補手が残った。
+      失効後の保存がHTTP 410を返した場合も再検索されず、前回の候補手が残った。
+    resolution: >-
+      保存失敗時は対象のsessionだけを再検索する。最新の検索失敗で候補手を消し、
+      検索に成功すれば最新の候補手を表示する。別session・未保存フラグの維持と
+      エラー通知の重複防止はrenderer/store/book.spec.tsで確認。
+
+  - sources:
       - https://github.com/sunfish-shogi/shogihome/blob/59a2b75b1fe50afc8bb0852a9697318ebe6c6e87/src/background/usi/engine.ts#L404-L428
     summary: 再利用エンジンの各局開始前の準備完了確認
     status: closed

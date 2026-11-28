@@ -1525,6 +1525,99 @@ sfen lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b - 1
         expect(await searchBookMoves(defaultBookSession, startSfen)).toEqual(fresh);
       });
 
+      it("preserves moves and UTF-8 comments beyond 8 KiB when overwriting a DB", async () => {
+        const filePath = path.join(tmpdir, "overwrite-long-entry.db");
+        const comment = "指".repeat(3000);
+        const text = [
+          "#YANEURAOU-DB2016 1.00",
+          `sfen ${startSfen}`,
+          "7g7f none 10 20 1",
+          `#${comment}`,
+          "2g2f none 30 20 2",
+        ].join("\r\n");
+        fs.writeFileSync(filePath, text);
+        expect(await openBook(defaultBookSession, filePath, { onTheFlyThresholdMB: 0 })).toBe(
+          "on-the-fly",
+        );
+
+        await updateBookMoveOrder(defaultBookSession, startSfen, "7g7f", 1);
+        await saveBook(defaultBookSession, filePath);
+
+        const fresh = await searchInFreshSession(filePath, startSfen);
+        expect(fresh).toMatchObject([{ usi: "2g2f" }, { usi: "7g7f", comment }]);
+        expect(await searchBookMoves(defaultBookSession, startSfen)).toEqual(fresh);
+      });
+
+      it("reads a 1 MiB DB position but rejects searching or editing one byte more", async () => {
+        const filePath = path.join(tmpdir, "entry-limit.db");
+        const otherSfen = startSfen.replace(" b ", " w ");
+        const moveLine = "7g7f none 10 20 1";
+        const padding = "x".repeat(1024 * 1024 - Buffer.byteLength(`#指\r\n${moveLine}\r\n`));
+        const original = [
+          "#YANEURAOU-DB2016 1.00",
+          `sfen ${startSfen}`,
+          `#指${padding}`,
+          moveLine,
+          `sfen ${otherSfen}`,
+          `#指${padding}x`,
+          "3c3d none 10 20 1",
+          "",
+        ].join("\r\n");
+        fs.writeFileSync(filePath, original);
+        await openBook(defaultBookSession, filePath, { onTheFlyThresholdMB: 0 });
+
+        await expect(searchBookMoves(defaultBookSession, startSfen)).resolves.toMatchObject([
+          { usi: "7g7f" },
+        ]);
+        const error = { status: 413, message: t.serverBookPositionTooLarge };
+        await expect(searchBookMoves(defaultBookSession, otherSfen)).rejects.toMatchObject(error);
+        await expect(
+          updateBookMove(defaultBookSession, otherSfen, { usi: "3c3d", comment: "edit" }),
+        ).rejects.toMatchObject(error);
+        expect(isBookUnsaved(defaultBookSession)).toBe(false);
+        expect(fs.readFileSync(filePath, "utf-8")).toBe(original);
+      });
+
+      it.each(["in-memory", "on-the-fly"])(
+        "keeps the book usable when %s DB saving cannot open its temporary file",
+        async (mode) => {
+          const filePath = path.join(tmpdir, `write-failure-${mode}.db`);
+          const position = new Position();
+          const comment = "x".repeat(512 * 1024);
+          const entries = ["7g7f", "3c3d", "2g2f", "8c8d"].map((usi) => {
+            const sfen = position.sfen;
+            position.doMove(position.createMoveByUSI(usi)!);
+            return `sfen ${sfen}\n${usi} none 10 20 1\n#${comment}`;
+          });
+          const original = ["#YANEURAOU-DB2016 1.00", ...entries.sort()].join("\n");
+          fs.writeFileSync(filePath, original);
+          const threshold = mode === "on-the-fly" ? 0 : 256;
+          expect(
+            await openBook(defaultBookSession, filePath, { onTheFlyThresholdMB: threshold }),
+          ).toBe(mode);
+          const move = { usi: "2g2f", comment: "unsaved", score: 42 };
+          await updateBookMove(defaultBookSession, startSfen, move);
+
+          const createWriteStream = fs.createWriteStream;
+          const spy = vi.spyOn(fs, "createWriteStream").mockImplementationOnce((_path, options) => {
+            return createWriteStream(path.join(tmpdir, "missing-output-directory", "out"), options);
+          });
+          try {
+            await expect(saveBook(defaultBookSession, filePath)).rejects.toMatchObject({
+              code: "ENOENT",
+            });
+          } finally {
+            spy.mockRestore();
+          }
+          expect(fs.readFileSync(filePath, "utf-8")).toBe(original);
+          expect(fs.existsSync(`${filePath}.lock`)).toBe(false);
+          expect(isBookUnsaved(defaultBookSession)).toBe(true);
+
+          await saveBook(defaultBookSession, filePath);
+          expect(await searchInFreshSession(filePath, startSfen)).toContainEqual(move);
+        },
+      );
+
       it("apery", async () => {
         const filePath = path.join(tmpdir, "overwrite.bin");
         await openOnTheFly("src/tests/testdata/book/apery.bin", filePath);
@@ -1602,6 +1695,37 @@ sfen lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b - 1
         const hash = await sha256File(filePath);
         await saveBook(defaultBookSession, filePath);
         expect(await sha256File(filePath)).toBe(hash);
+      });
+
+      it("keeps an isolated SBK cycle after saving a copy and overwriting", async () => {
+        const filePath = path.join(tmpdir, "cycle.sbk");
+        const copyPath = path.join(tmpdir, "cycle-copy.sbk");
+        const originalMove = { usi: "7g7f", comment: "", count: 1 };
+        clearBook(defaultBookSession, "sbk");
+        await updateBookMove(defaultBookSession, startSfen, originalMove);
+        await saveBook(defaultBookSession, filePath);
+        expect(await openBook(defaultBookSession, filePath, { sbkOnTheFlyThresholdMB: 0 })).toBe(
+          "on-the-fly",
+        );
+
+        const position = new Position();
+        expect(position.doMove(position.createMoveByUSI("2g2f")!)).toBe(true);
+        const cycleStart = position.sfen;
+        const updates = ["8b7b", "2h3h", "7b8b", "3h2h"].map((usi) => {
+          const sfen = position.sfen;
+          expect(position.doMove(position.createMoveByUSI(usi)!)).toBe(true);
+          return { sfen, move: { usi, comment: "", count: 1 } };
+        });
+        expect(position.sfen).toBe(cycleStart);
+        await updateBookMoves(defaultBookSession, updates);
+        await saveBook(defaultBookSession, copyPath);
+        await saveBook(defaultBookSession, filePath);
+
+        for (const { sfen, move } of updates) {
+          expect(await searchInFreshSession(copyPath, sfen)).toMatchObject([move]);
+          expect(await searchBookMoves(defaultBookSession, sfen)).toMatchObject([move]);
+        }
+        expect(await searchBookMoves(defaultBookSession, startSfen)).toMatchObject([originalMove]);
       });
 
       it("keeps the SBK file and unsaved edits when rebuilding exceeds the fixed index budget", async () => {

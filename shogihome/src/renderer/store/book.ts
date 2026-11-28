@@ -129,8 +129,16 @@ export class BookSessionStore {
     }
     const reloadVersion = ++this.reloadVersion;
     const sfen = record.position.sfen;
-    const moves = await this.searchMoves(sfen);
-    if (this.closed || reloadVersion !== this.reloadVersion || sfen !== record.position.sfen) {
+    const isCurrent = () =>
+      !this.closed && reloadVersion === this.reloadVersion && sfen === record.position.sfen;
+    let moves: BookMove[];
+    try {
+      moves = await this.searchMoves(sfen);
+    } catch (error) {
+      if (isCurrent()) this.moves = [];
+      throw error;
+    }
+    if (!isCurrent()) {
       return;
     }
     this.moves = moves.map((bookMove) => {
@@ -707,6 +715,8 @@ export class BookStore {
       await this.saveBookFileAsInternal(book);
     } catch (error) {
       useErrorStore().add(error);
+      // Saving can fail because the session expired. Refresh its moves without a second error notice.
+      await book.reloadBookMoves(this.record).catch(() => {});
     } finally {
       useBusyState().release();
     }

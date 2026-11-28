@@ -9,6 +9,7 @@ import { Record } from "tsshogi";
 import { effect } from "vue";
 import { Mocked } from "vitest";
 import { useToastStore } from "@/renderer/store/toast";
+import { useErrorStore } from "@/renderer/store/error";
 
 vi.mock("@/renderer/ipc/api.js");
 
@@ -20,6 +21,7 @@ const flippedSfen =
 describe("store/book", () => {
   afterEach(async () => {
     useConfirmationStore().cancel();
+    useErrorStore().clear();
     vi.clearAllTimers();
     vi.useRealTimers();
     vi.clearAllMocks();
@@ -145,6 +147,35 @@ describe("store/book", () => {
     await reload;
 
     expect(store.books[0].moves).toEqual([]);
+  });
+
+  it("clears only the book whose latest search failed", async () => {
+    const record = new Record();
+    const first = new BookSessionStore("first", "server://first.db");
+    const second = new BookSessionStore("second", "server://second.db");
+    mockAPI.searchBookMoves.mockResolvedValue([{ usi: "7g7f", comment: "previous" }]);
+    await first.reloadBookMoves(record);
+    await second.reloadBookMoves(record);
+
+    mockAPI.searchBookMoves.mockRejectedValueOnce(new Error("session expired"));
+    await expect(first.reloadBookMoves(record)).rejects.toThrow("session expired");
+    expect(first.moves).toEqual([]);
+    expect(second.moves).toMatchObject([{ usi: "7g7f", comment: "previous" }]);
+  });
+
+  it("keeps the latest moves when an earlier search fails", async () => {
+    const record = new Record();
+    const book = new BookSessionStore("first", "server://first.db");
+    const earlier = Promise.withResolvers<Awaited<ReturnType<API["searchBookMoves"]>>>();
+    mockAPI.searchBookMoves
+      .mockReturnValueOnce(earlier.promise)
+      .mockResolvedValueOnce([{ usi: "2g2f", comment: "current" }]);
+    const firstReload = book.reloadBookMoves(record);
+    await book.reloadBookMoves(record);
+
+    earlier.reject(new Error("old search failed"));
+    await expect(firstReload).rejects.toThrow("old search failed");
+    expect(book.moves).toMatchObject([{ usi: "2g2f", comment: "current" }]);
   });
 
   it("activates an already open book instead of opening the same path twice", async () => {
@@ -340,6 +371,42 @@ describe("store/book", () => {
       "server://second.db",
     ]);
   });
+
+  it.each(["expired", "available"])(
+    "refreshes only the book whose save failed (%s session)",
+    async (state) => {
+      const record = new Record();
+      const store = new BookStore(record).reactive;
+      const previous = { usi: "7g7f", comment: "previous" };
+      const current = { usi: "2g2f", comment: "current" };
+      mockAPI.openBookAsNewSession.mockResolvedValueOnce("first").mockResolvedValueOnce("second");
+      mockAPI.searchBookMoves.mockReset().mockResolvedValue([previous]);
+      const first = await store.openBook("server://first.db");
+      const second = await store.openBook("server://second.db");
+      first.markUnsaved();
+      store.setActiveBook("first");
+      mockAPI.searchBookMoves.mockClear();
+      mockAPI.showSaveBookDialog.mockResolvedValue("server://first.db");
+      const saveError = state === "expired" ? t.serverBookSessionExpired : "save failed";
+      mockAPI.saveBook.mockRejectedValueOnce(new Error(saveError));
+      if (state === "expired") {
+        mockAPI.searchBookMoves.mockRejectedValueOnce(new Error(saveError));
+      } else {
+        mockAPI.searchBookMoves.mockResolvedValueOnce([current]);
+      }
+
+      await store.saveBookFileAs();
+
+      expect(mockAPI.searchBookMoves.mock.calls).toEqual([[record.position.sfen, "first"]]);
+      expect(mockAPI.clearBook).not.toHaveBeenCalled();
+      expect(first.moves.map(({ usi, comment }) => ({ usi, comment }))).toEqual(
+        state === "expired" ? [] : [current],
+      );
+      expect(first.isUnsaved).toBe(true);
+      expect(second.moves).toMatchObject([previous]);
+      expect(useErrorStore().errors).toEqual([{ message: saveError, count: 1 }]);
+    },
+  );
 
   it("promotes the default session after saving it", async () => {
     mockAPI.saveBook.mockResolvedValue(true);

@@ -707,6 +707,7 @@ export type Texts = {
   serverBookImportBusy: string;
   serverBookNotOrdered: string;
   serverBookTooLarge: string;
+  serverBookPositionTooLarge: string;
   serverYbbExpansionLimit: string;
   serverInvalidBookImportSource: string;
   serverInvalidBookPosition: string;
