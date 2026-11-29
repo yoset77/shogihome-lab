@@ -130,7 +130,6 @@ describe("KifuStatisticsDialog", () => {
   });
 
   it("shows failures in the dialog and allows retrying", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     getStatistics.mockRejectedValueOnce(new Error("network"));
     const wrapper = mountDialog();
     await flushPromises();
@@ -141,7 +140,6 @@ describe("KifuStatisticsDialog", () => {
     expect(wrapper.find('[role="alert"]').exists()).toBe(false);
     expect(wrapper.find("table").exists()).toBe(true);
     wrapper.unmount();
-    warn.mockRestore();
   });
 
   it("shows the top fifty players and omitted appearances without pagination or changing totals", async () => {

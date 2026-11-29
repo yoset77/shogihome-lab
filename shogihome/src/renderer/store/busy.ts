@@ -18,7 +18,6 @@ export class BusyState {
 
   release(): void {
     if (this.count === 0) {
-      console.warn("BusyState#release called without a matching retain.");
       this._progress = undefined;
       return;
     }

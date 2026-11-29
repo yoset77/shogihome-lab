@@ -15,21 +15,11 @@ const TARGET_SHORT_SIDE = 960;
 const JPEG_QUALITY = 0.9;
 const SUPPORTED_TYPES = new Set(["image/jpeg", "image/png"]);
 
-function logTiming(label: string, startTime: number): void {
-  if (typeof import.meta !== "undefined" && import.meta.env?.DEV) {
-    const elapsed = Math.round(performance.now() - startTime);
-
-    console.log(`[compressImageForVision] ${label}: ${elapsed}ms`);
-  }
-}
-
 function isSupportedImageType(type: string): boolean {
   return SUPPORTED_TYPES.has(type);
 }
 
 export async function compressImageForVision(blob: Blob): Promise<Blob> {
-  const startTime = performance.now();
-
   if (!isSupportedImageType(blob.type)) {
     throw new Error(`Unsupported image type: ${blob.type}`);
   }
@@ -46,9 +36,7 @@ export async function compressImageForVision(blob: Blob): Promise<Blob> {
 
     if (shortSide <= TARGET_SHORT_SIDE) {
       try {
-        const result = await encodeJpegFromBitmap(bitmap, JPEG_QUALITY);
-        logTiming("re-encode", startTime);
-        return result;
+        return await encodeJpegFromBitmap(bitmap, JPEG_QUALITY);
       } finally {
         bitmap.close();
       }
@@ -68,9 +56,7 @@ export async function compressImageForVision(blob: Blob): Promise<Blob> {
       });
     } catch {
       try {
-        const result = await encodeJpegFromBitmapWithSize(bitmap, newWidth, newHeight);
-        logTiming("canvas fallback", startTime);
-        return result;
+        return await encodeJpegFromBitmapWithSize(bitmap, newWidth, newHeight);
       } finally {
         bitmap.close();
       }
@@ -78,9 +64,7 @@ export async function compressImageForVision(blob: Blob): Promise<Blob> {
 
     try {
       bitmap.close();
-      const result = await encodeJpegFromBitmap(resizedBitmap, JPEG_QUALITY);
-      logTiming("resize during decode", startTime);
-      return result;
+      return await encodeJpegFromBitmap(resizedBitmap, JPEG_QUALITY);
     } finally {
       resizedBitmap.close();
     }

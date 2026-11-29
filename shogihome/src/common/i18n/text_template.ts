@@ -654,7 +654,6 @@ export type Texts = {
   showAnswer: string;
   evaluationThemes: [string, string, string, string, string];
   winRate: (rate: number) => string;
-  puzzlesAvailable: (available: number, total: number) => string;
   failedToLoadPuzzleManifest: string;
   noPuzzlesFoundInManifest: string;
   failedToLoadPuzzleFile: (file: string) => string;

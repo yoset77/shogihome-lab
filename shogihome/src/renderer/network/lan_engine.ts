@@ -12,6 +12,8 @@ import {
   type StopSearchRequest,
 } from "@/common/engine/relay_protocol";
 import type { GameResult } from "@/common/game/result";
+import { LogLevel } from "@/common/log";
+import api from "@/renderer/ipc/api";
 
 type MessageHandler = (data: ServerRelayMessage) => void;
 type MessageListener = (data: ServerRelayMessage) => boolean; // Return true to remove listener
@@ -135,7 +137,6 @@ export class LanEngine {
 
   private onVisibilityChange = () => {
     if (document.visibilityState === "visible" && !this.isExplicitlyClosed) {
-      console.log(`Foreground detected. Refreshing session ${this.sessionId}...`);
       this.clearReconnect();
       this.reconnectAttempts = 0;
       if (this.ws) {
@@ -153,7 +154,7 @@ export class LanEngine {
         oldWs.close();
       }
       this.connect().catch((e) => {
-        console.warn(`Reconnect after visibility change failed: ${e}`);
+        api.log(LogLevel.WARN, `Reconnect after visibility change failed: ${e}`);
       });
     }
   };
@@ -190,7 +191,6 @@ export class LanEngine {
         this.ws &&
         (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)
       ) {
-        console.log("WebSocket is already connected or connecting.");
         if (onMessage) {
           this.onMessageHandler = onMessage;
         }
@@ -238,7 +238,6 @@ export class LanEngine {
       ws.onopen = () => {
         connected = true;
         window.clearTimeout(timeoutId);
-        console.log("WebSocket connection established");
         this.reconnectAttempts = 0;
         this.setStatus("connected");
         this.flushCommandQueue();
@@ -253,7 +252,7 @@ export class LanEngine {
 
         const result = decodeServerRelayMessage(data);
         if (!result.ok) {
-          console.warn(`Invalid WebSocket relay frame ignored: ${result.error}`);
+          api.log(LogLevel.WARN, `Invalid WebSocket relay frame ignored: ${result.error}`);
           return;
         }
         const message = result.value;
@@ -284,8 +283,13 @@ export class LanEngine {
           );
           return;
         }
-        console.log(`WebSocket connection closed: code=${event.code} reason=${event.reason}`);
         if (this.ws === ws) {
+          if (!event.wasClean || event.code !== 1000) {
+            api.log(
+              LogLevel.WARN,
+              `WebSocket connection closed: code=${event.code} reason=${event.reason}`,
+            );
+          }
           this.ws = null;
           this.stopHeartbeat();
           this.setStatus("disconnected");
@@ -295,8 +299,8 @@ export class LanEngine {
         }
       };
 
-      ws.onerror = (error) => {
-        console.error("WebSocket error:", error);
+      ws.onerror = () => {
+        api.log(LogLevel.ERROR, `WebSocket error (readyState=${ws.readyState})`);
         if (!connected) {
           window.clearTimeout(timeoutId);
           if (this.ws === ws) {
@@ -341,7 +345,7 @@ export class LanEngine {
     // Set timeout for pong response (e.g. 6 seconds)
     if (this.pongTimeoutId === null) {
       this.pongTimeoutId = window.setTimeout(() => {
-        console.warn("Heartbeat timeout. Closing connection.");
+        api.log(LogLevel.WARN, "Heartbeat timeout. Closing connection.");
         if (this.ws === ws) {
           ws.close(); // This will trigger onclose and scheduleReconnect
         }
@@ -350,7 +354,7 @@ export class LanEngine {
     try {
       ws.send(encodeClientRelayMessage({ type: "ping" }));
     } catch (e) {
-      console.warn("Failed to send ping:", e);
+      api.log(LogLevel.WARN, `Failed to send ping: ${String(e)}`);
     }
   }
 
@@ -366,7 +370,6 @@ export class LanEngine {
     if (this.reconnectTimeout !== null) return;
 
     const delay = Math.min(1000 * Math.pow(2, this.reconnectAttempts), 30000);
-    console.log(`Scheduling reconnect in ${delay}ms (attempt ${this.reconnectAttempts + 1})`);
 
     this.reconnectTimeout = window.setTimeout(() => {
       this.reconnectTimeout = null;
@@ -481,7 +484,7 @@ export class LanEngine {
         this.ws.send(encodeClientRelayMessage({ type: "stopEngine" }));
       }
     } catch (e) {
-      console.warn("Failed to send stop_engine before disconnect:", e);
+      api.log(LogLevel.WARN, `Failed to send stop_engine before disconnect: ${String(e)}`);
     } finally {
       this.disconnect();
     }
@@ -492,25 +495,23 @@ export class LanEngine {
     try {
       command = encodeClientRelayMessage(message);
     } catch (e) {
-      console.warn("Invalid relay message blocked:", e);
+      api.log(LogLevel.WARN, `Invalid relay message blocked: ${String(e)}`);
       return;
     }
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       try {
         this.ws.send(command);
-      } catch {
-        console.warn("Failed to send command, buffering:", command);
-        this.commandQueue.push(command);
+        return;
+      } catch (e) {
+        api.log(LogLevel.WARN, `Failed to send relay command, buffering: ${String(e)}`);
       }
-    } else {
-      console.log("WebSocket is not connected, buffering command:", command);
-      this.commandQueue.push(command);
     }
+    this.commandQueue.push(command);
   }
 
   sendUsiCommand(command: string) {
     if (!isValidUsiCommand(command)) {
-      console.warn("Invalid USI command blocked:", command);
+      api.log(LogLevel.WARN, "Invalid USI command blocked");
       return;
     }
     this.sendRelayMessage({ type: "usi", command: command.trim() });
@@ -519,21 +520,15 @@ export class LanEngine {
   private flushCommandQueue() {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
 
-    if (this.commandQueue.length > 0) {
-      console.log(`Flushing ${this.commandQueue.length} buffered commands`);
-      while (this.commandQueue.length > 0) {
-        const command = this.commandQueue.shift();
-        if (command) {
-          try {
-            this.ws.send(command);
-          } catch (e) {
-            console.error("Failed to flush command:", command, e);
-            // If send fails here, connection is likely broken again.
-            // Push back to front? Or just let onclose handle it?
-            // The command was validated before buffering, so preserve it for a retry.
-            this.commandQueue.unshift(command);
-            break;
-          }
+    while (this.commandQueue.length > 0) {
+      const command = this.commandQueue.shift();
+      if (command) {
+        try {
+          this.ws.send(command);
+        } catch (e) {
+          this.commandQueue.unshift(command);
+          api.log(LogLevel.ERROR, `Failed to flush buffered command: ${String(e)}`);
+          break;
         }
       }
     }
@@ -635,7 +630,7 @@ export class LanEngine {
 
   setMultiPV(value: number) {
     if (!isValidMultiPV(value)) {
-      console.warn("Invalid MultiPV value blocked:", value);
+      api.log(LogLevel.WARN, `Invalid MultiPV value blocked: ${value}`);
       return;
     }
     this.sendUsiCommand(`setoption name MultiPV value ${value}`);

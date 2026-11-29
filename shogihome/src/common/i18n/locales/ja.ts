@@ -679,7 +679,6 @@ export const ja: Texts = {
   showAnswer: "解答を見る",
   evaluationThemes: ["優勢", "有利", "互角", "不利", "敗勢"],
   winRate: (rate: number) => `(勝率: ${rate}%)`,
-  puzzlesAvailable: (available: number, total: number) => `問題: ${available}/${total} 問 利用可能`,
   failedToLoadPuzzleManifest: "問題集の目録の読み込みに失敗しました。",
   noPuzzlesFoundInManifest: "問題集の目録に問題が見つかりませんでした。",
   failedToLoadPuzzleFile: (file: string) => `問題ファイルの読み込みに失敗しました: ${file}`,

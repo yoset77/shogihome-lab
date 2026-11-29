@@ -11,6 +11,8 @@ import { dispatchUSIInfoUpdate, triggerOnStartSearch } from "./usi_events";
 import { t } from "@/common/i18n";
 import AsyncLock from "async-lock";
 import { useToastStore } from "@/renderer/store/toast";
+import { LogLevel } from "@/common/log";
+import api from "@/renderer/ipc/api";
 
 import { generateSessionId } from "@/renderer/helpers/unique";
 
@@ -512,7 +514,7 @@ export class LanPlayer implements Player {
         } else if (onErrorCallback) {
           onErrorCallback(error);
         } else {
-          console.error("Engine Error:", message.message);
+          api.log(LogLevel.ERROR, `Engine error: ${message.message}`);
         }
         return;
       }
@@ -736,7 +738,6 @@ export class LanPlayer implements Player {
     this.snapshotSynchronized = false;
     this.clearSnapshotTimeout();
     this.clearStopPromiseTimeout();
-    console.log("Transport disconnected. Waiting for reconnection...");
   }
 
   private throwIfUnavailable() {

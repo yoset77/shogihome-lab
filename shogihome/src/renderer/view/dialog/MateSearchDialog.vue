@@ -29,6 +29,7 @@
 
 <script setup lang="ts">
 import { t } from "@/common/i18n";
+import { LogLevel } from "@/common/log";
 import { defaultMateSearchSettings, MateSearchSettings } from "@/common/settings/mate";
 import api from "@/renderer/ipc/api";
 import { useStore } from "@/renderer/store";
@@ -58,7 +59,7 @@ onMounted(async () => {
       try {
         await lanStore.fetchEngineList();
       } catch (e) {
-        console.warn("Failed to connect to engine server:", e);
+        api.log(LogLevel.WARN, `Failed to connect to engine server: ${String(e)}`);
       }
     }
   } catch (e) {

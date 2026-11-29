@@ -687,8 +687,6 @@ export const en: Texts = {
   showAnswer: "Show Answer",
   evaluationThemes: ["Winning", "Favored", "Even", "Unfavored", "Lost"],
   winRate: (rate: number) => ` (Win rate: ${rate}%)`,
-  puzzlesAvailable: (available: number, total: number) =>
-    `Puzzles: ${available}/${total} available`,
   failedToLoadPuzzleManifest: "Failed to load puzzle manifest.",
   noPuzzlesFoundInManifest: "No puzzles found in manifest.",
   failedToLoadPuzzleFile: (file: string) => `Failed to load puzzle file: ${file}`,
