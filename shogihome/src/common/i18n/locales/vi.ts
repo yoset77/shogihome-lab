@@ -682,7 +682,6 @@ export const vi: Texts = {
   showAnswer: "Xem đáp án",
   evaluationThemes: ["Thắng thế", "Ưu thế", "Cân bằng", "Kém thế", "Thua thế"],
   winRate: (rate: number) => ` (Tỷ lệ thắng cho thế cờ này: ${rate}%)`,
-  puzzlesAvailable: (available: number, total: number) => `Câu đố: ${available}/${total} có sẵn`,
   failedToLoadPuzzleManifest: "Không thể tải danh sách câu đố.",
   noPuzzlesFoundInManifest: "Không tìm thấy câu đố nào trong danh sách.",
   failedToLoadPuzzleFile: (file: string) => `Không thể tải tệp câu đố: ${file}`,

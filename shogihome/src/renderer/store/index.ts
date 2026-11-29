@@ -144,7 +144,7 @@ async function fetchPuzzles(
   for (const item of manifest) {
     const response = await fetch(`/puzzles/${item.file}`);
     if (!response.ok) {
-      console.error(t.failedToLoadPuzzleFile(item.file));
+      api.log(LogLevel.ERROR, t.failedToLoadPuzzleFile(item.file));
       continue;
     }
     const data: Puzzle[] = await response.json();
@@ -595,8 +595,7 @@ class Store {
           this._appState = AppState.PASTE_DIALOG;
         }
       })
-      .catch((err) => {
-        console.error(`paste error: ${err}`);
+      .catch(() => {
         if (this.appState !== prevAppState) {
           return;
         }
@@ -1297,7 +1296,7 @@ class Store {
     // Background update (Stale-While-Revalidate)
     if (cachedPuzzles) {
       this.backgroundUpdatePuzzles().catch((e) => {
-        console.error("Failed to update puzzles in background:", e);
+        api.log(LogLevel.ERROR, `Failed to update puzzles in background: ${String(e)}`);
       });
     }
 
@@ -1316,7 +1315,6 @@ class Store {
       // Filter out recently solved puzzles
       const history = loadPuzzleHistory();
       const availablePuzzles = cachedPuzzles.filter((p) => !history[p.sfen]);
-      console.log(t.puzzlesAvailable(availablePuzzles.length, cachedPuzzles.length));
 
       const puzzleSource = availablePuzzles.length > 0 ? availablePuzzles : cachedPuzzles;
       const otherPuzzles = puzzleSource.filter((p) => p.sfen !== excludedSFEN);
@@ -1374,7 +1372,6 @@ class Store {
         const data = await fetchPuzzles(manifest);
         cachedManifest = data.manifest;
         cachedPuzzles = data.puzzles;
-        console.log("Puzzles updated in background.");
       }
     } finally {
       isUpdatingPuzzles = false;

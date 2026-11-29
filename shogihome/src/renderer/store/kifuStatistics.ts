@@ -21,9 +21,8 @@ export function useKifuStatistics(search: KifuSearchQuery, initialSearchResultCo
       const result = await api.getServerKifuStatistics(query);
       if (version !== requestVersion) return;
       statistics.value = result;
-    } catch (e) {
+    } catch {
       if (version !== requestVersion) return;
-      console.warn(e);
       error.value = t.kifuStatisticsFailed;
     } finally {
       if (version === requestVersion) loading.value = false;

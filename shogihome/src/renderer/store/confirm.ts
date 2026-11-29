@@ -18,16 +18,7 @@ class ConfirmationStore {
    * @param _confirmation 確認ダイアログの情報とハンドラーを指定します。
    */
   show(confirmation: Confirmation): void {
-    if (this._confirmation) {
-      console.warn(
-        "ConfirmationStore#show: 確認ダイアログを多重に表示しようとしました。" +
-          ` currentMessage=${this._confirmation.message}` +
-          ` newMessage=${confirmation.message}`,
-      );
-      if (this._confirmation.onCancel) {
-        this._confirmation.onCancel();
-      }
-    }
+    this._confirmation?.onCancel?.();
     this._confirmation = confirmation;
   }
 

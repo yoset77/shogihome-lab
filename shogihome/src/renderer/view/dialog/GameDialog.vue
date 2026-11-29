@@ -329,6 +329,7 @@
 
 <script setup lang="ts">
 import { t } from "@/common/i18n";
+import { LogLevel } from "@/common/log";
 import {
   USIEngineExtraBookConfig,
   emptyUSIEngineExtraBookConfig,
@@ -422,7 +423,7 @@ const loadSFENFileList = async () => {
     const kifuFiles = await api.listServerPosition();
     sfenFileList.value = kifuFiles.map((f) => ({ label: f, value: "server://" + f }));
   } catch (e) {
-    console.warn("Failed to load SFEN file list:", e);
+    api.log(LogLevel.WARN, `Failed to load SFEN file list: ${String(e)}`);
     sfenFileList.value = [];
   }
 };
@@ -432,7 +433,7 @@ const loadBookFileList = async () => {
     const bookFiles = await api.listServerBook();
     bookFileList.value = bookFiles.map((f) => ({ label: f, value: "server://" + f }));
   } catch (e) {
-    console.warn("Failed to load book file list:", e);
+    api.log(LogLevel.WARN, `Failed to load book file list: ${String(e)}`);
     bookFileList.value = [];
   }
 };
@@ -468,7 +469,7 @@ onMounted(async () => {
       try {
         await lanStore.fetchEngineList();
       } catch (e) {
-        console.warn("Failed to connect to engine server:", e);
+        api.log(LogLevel.WARN, `Failed to connect to engine server: ${String(e)}`);
       }
     }
   } catch (e) {

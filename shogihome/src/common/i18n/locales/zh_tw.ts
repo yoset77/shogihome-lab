@@ -670,7 +670,6 @@ export const zh_tw: Texts = {
   showAnswer: "查看答案",
   evaluationThemes: ["優勢", "有利", "互角", "不利", "敗勢"],
   winRate: (rate: number) => ` (此局面的勝率: ${rate}%)`,
-  puzzlesAvailable: (available: number, total: number) => `問題: ${available}/${total} 可用`,
   failedToLoadPuzzleManifest: "無法載入問題清單。",
   noPuzzlesFoundInManifest: "問題清單中沒有找到問題。",
   failedToLoadPuzzleFile: (file: string) => `無法載入問題檔案: ${file}`,

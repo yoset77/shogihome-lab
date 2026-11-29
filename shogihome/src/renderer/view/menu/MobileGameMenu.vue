@@ -176,6 +176,7 @@
 
 <script setup lang="ts">
 import { t } from "@/common/i18n";
+import { LogLevel } from "@/common/log";
 import {
   TimeLimitSettings,
   JishogiRule,
@@ -282,7 +283,7 @@ const loadSFENFileList = async () => {
     const kifuFiles = await api.listServerPosition();
     sfenFileList.value = kifuFiles.map((f) => ({ label: f, value: "server://" + f }));
   } catch (e) {
-    console.warn("Failed to load SFEN file list:", e);
+    api.log(LogLevel.WARN, `Failed to load SFEN file list: ${String(e)}`);
     sfenFileList.value = [];
   }
 };
@@ -292,7 +293,7 @@ const loadBookFileList = async () => {
     const bookFiles = await api.listServerBook();
     bookFileList.value = bookFiles.map((f) => ({ label: f, value: "server://" + f }));
   } catch (e) {
-    console.warn("Failed to load book file list:", e);
+    api.log(LogLevel.WARN, `Failed to load book file list: ${String(e)}`);
     bookFileList.value = [];
   }
 };
@@ -329,14 +330,16 @@ onMounted(async () => {
 
     initialized.value = true;
   } catch (e) {
-    console.error("Failed to load game settings:", e);
+    api.log(LogLevel.ERROR, `Failed to load game settings: ${String(e)}`);
     initialized.value = true;
   }
 
   await Promise.all([loadSFENFileList(), loadBookFileList()]);
 
   if (lanStore.status.value === "disconnected") {
-    lanStore.fetchEngineList().catch(console.error);
+    lanStore.fetchEngineList().catch((e) => {
+      api.log(LogLevel.ERROR, `Failed to connect to engine server: ${String(e)}`);
+    });
   }
 });
 
@@ -413,7 +416,7 @@ const onStart = async () => {
     );
     emit("close");
   } catch (e) {
-    console.error("Failed to save game settings:", e);
+    api.log(LogLevel.ERROR, `Failed to save game settings: ${String(e)}`);
     store.startGame(
       newSettings,
       (background.value || parallelGame.value) && canStartInBackground.value,

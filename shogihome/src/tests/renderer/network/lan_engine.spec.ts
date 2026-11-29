@@ -1,6 +1,8 @@
 import { LanEngine } from "@/renderer/network/lan_engine";
 import { vi, describe, it, expect, beforeEach, afterEach, type Mock } from "vitest";
 import { GameResult } from "@/common/game/result";
+import { LogLevel } from "@/common/log";
+import api from "@/renderer/ipc/api";
 import { searchSnapshot } from "@/tests/helpers/engine_relay";
 
 interface MockWebSocket {
@@ -9,7 +11,7 @@ interface MockWebSocket {
   close: Mock<() => void>;
   onopen: (() => void) | null;
   onerror: ((err: Error) => void) | null;
-  onclose: ((event: { code: number; reason: string }) => void) | null;
+  onclose: ((event: CloseEvent) => void) | null;
   onmessage: ((event: { data: string }) => void) | null;
 }
 
@@ -160,21 +162,23 @@ describe("LanEngine", () => {
     if (mockWs.onopen) mockWs.onopen();
     await connectPromise;
 
-    // Buffering command (simulate send failure)
-    mockWs.send.mockImplementation(() => {
-      throw new Error("Send failed");
-    });
-    engine.sendUsiCommand("stop");
+    const log = vi.spyOn(api, "log").mockImplementation(() => {});
+    try {
+      mockWs.send.mockImplementationOnce(() => {
+        throw new Error("Send failed");
+      });
+      engine.sendUsiCommand("stop");
+      engine.disconnect();
 
-    // Disconnect
-    mockWs.send.mockImplementation(() => {
-      // noop
-    }); // Success on flush
-    engine.disconnect();
-
-    expect(mockWs.send).toHaveBeenCalledWith("stop");
-    expect(mockWs.close).toHaveBeenCalled();
-    expect((engine as unknown as { ws: MockWebSocket | null }).ws).toBeNull();
+      expect(log.mock.calls).toEqual([
+        [LogLevel.WARN, "Failed to send relay command, buffering: Error: Send failed"],
+      ]);
+      expect(mockWs.send.mock.calls).toEqual([["stop"], ["stop"]]);
+      expect(mockWs.close).toHaveBeenCalled();
+      expect((engine as unknown as { ws: MockWebSocket | null }).ws).toBeNull();
+    } finally {
+      log.mockRestore();
+    }
   });
 
   it("should block invalid outbound USI commands", async () => {
@@ -638,10 +642,36 @@ describe("LanEngine", () => {
 
     // Close before open
     if (mockWs.onclose) {
-      mockWs.onclose({ code: 1006, reason: "abnormal closure" });
+      mockWs.onclose(new CloseEvent("close", { code: 1006, reason: "abnormal closure" }));
     }
 
     expect(scheduleReconnectSpy).toHaveBeenCalled();
+  });
+
+  it.each([
+    { code: 1000, reason: "Session terminated", wasClean: true, warn: false },
+    { code: 1008, reason: "Relay rate limit exceeded", wasClean: true, warn: true },
+    { code: 1000, reason: "", wasClean: false, warn: true },
+  ])("checks the close log for $code (wasClean=$wasClean)", async (close) => {
+    const { code, reason, wasClean, warn } = close;
+    const log = vi.spyOn(api, "log").mockImplementation(() => {});
+    const engine = new LanEngine("test-session");
+    try {
+      const connectPromise = engine.connect();
+      mockWs.readyState = WebSocket.OPEN;
+      mockWs.onopen?.();
+      await connectPromise;
+
+      mockWs.readyState = WebSocket.CLOSED;
+      mockWs.onclose?.(new CloseEvent("close", { code, reason, wasClean }));
+
+      const message = `WebSocket connection closed: code=${code} reason=${reason}`;
+      expect(log.mock.calls).toEqual(warn ? [[LogLevel.WARN, message]] : []);
+      expect(engine.status).toBe("disconnected");
+    } finally {
+      engine.disconnect();
+      log.mockRestore();
+    }
   });
 
   it("should send stop_engine before disconnecting a connected engine", async () => {

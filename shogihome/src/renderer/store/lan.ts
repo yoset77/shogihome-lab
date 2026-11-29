@@ -1,6 +1,8 @@
 import { ref, readonly } from "vue";
 import { lanDiscoveryEngine, LanEngineStatus } from "@/renderer/network/lan_engine";
 import type { LanEngineInfo } from "@/common/engine/relay_protocol";
+import { LogLevel } from "@/common/log";
+import api from "@/renderer/ipc/api";
 
 const status = ref<LanEngineStatus>("disconnected");
 const engineList = ref<LanEngineInfo[]>([]);
@@ -16,7 +18,7 @@ export function useLanStore() {
       engineList.value = await lanDiscoveryEngine.getEngineList(force);
       error.value = null;
     } catch (e) {
-      console.error("Failed to fetch engine list:", e);
+      api.log(LogLevel.ERROR, `Failed to fetch engine list: ${String(e)}`);
       // Keep previous list if available, or empty
     } finally {
       if (lanDiscoveryEngine.isIdle) {

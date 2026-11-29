@@ -186,6 +186,7 @@
 <script setup lang="ts">
 import { t } from "@/common/i18n";
 import api from "@/renderer/ipc/api";
+import { LogLevel } from "@/common/log";
 import { defaultAnalysisSettings, validateAnalysisSettings } from "@/common/settings/analysis";
 import { MIN_MULTIPV, MAX_MULTIPV } from "@/common/engine/relay_protocol";
 import { CommentBehavior } from "@/common/settings/comment";
@@ -317,7 +318,7 @@ onMounted(async () => {
       try {
         await lanStore.fetchEngineList();
       } catch (e) {
-        console.warn("Failed to connect to engine server:", e);
+        api.log(LogLevel.WARN, `Failed to connect to engine server: ${String(e)}`);
       }
     }
   } catch (e) {

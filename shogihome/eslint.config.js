@@ -5,7 +5,7 @@ import tseslint from "typescript-eslint";
 import globals from "globals";
 import pluginVue from "eslint-plugin-vue";
 import { defineConfigWithVueTs, vueTsConfigs } from "@vue/eslint-config-typescript";
-import vuePrettierConfig from "@vue/eslint-config-prettier";
+import vuePrettierConfig from "@vue/eslint-config-prettier/skip-formatting";
 import { flatConfigs as importXFlatConfigs } from "eslint-plugin-import-x";
 
 export default defineConfigWithVueTs([
@@ -21,9 +21,7 @@ export default defineConfigWithVueTs([
     files: ["**/*.{ts,mts,cts,tsx,vue}"],
     ...importXFlatConfigs.typescript,
     settings: {
-      "import-x/resolver": {
-        typescript: true,
-      },
+      ...importXFlatConfigs.typescript.settings,
       "import-x/ignore": ["node_modules"],
       "import-x/core-modules": ["typescript-eslint"],
     },
@@ -48,7 +46,7 @@ export default defineConfigWithVueTs([
       "no-restricted-imports": ["error", { patterns: ["../"] }],
       "no-irregular-whitespace": "off",
       "vue/multi-word-component-names": "off",
-      "import-x/no-cycle": "warn",
+      "import-x/no-cycle": "error",
       "import-x/no-restricted-paths": [
         "error",
         {
@@ -88,6 +86,18 @@ export default defineConfigWithVueTs([
           ],
         },
       ],
+    },
+  },
+  {
+    files: ["src/renderer/**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts,vue}"],
+    rules: {
+      "no-console": "error",
+    },
+  },
+  {
+    files: ["src/renderer/**/*.vue"],
+    rules: {
+      "vue/no-console": "error",
     },
   },
   vuePrettierConfig,

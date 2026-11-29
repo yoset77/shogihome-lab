@@ -232,7 +232,6 @@ const fetchResults = async () => {
     results.value = data;
     searchStatus.value = data.length > 0 ? "success" : "empty";
   } catch (e) {
-    console.error("Failed to fetch DB results:", e);
     if (requestId !== searchRequestId || store.record.position.sfen !== requestedSfen) return;
     results.value = [];
     searchStatus.value = isRequestTimeoutError(e) ? "timeout" : "error";

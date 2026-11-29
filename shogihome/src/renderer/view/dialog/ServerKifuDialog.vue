@@ -525,7 +525,6 @@ async function updateList(reload?: boolean) {
     list.value = [];
     list.value = await api.listServerKifu(currentDir.value, reload);
   } catch (e) {
-    console.warn(e);
     useErrorStore().add(e);
   } finally {
     busyState.release();
@@ -554,8 +553,8 @@ async function updateIndexStatus() {
       clearInterval(statusTimer);
       statusTimer = null;
     }
-  } catch (e) {
-    console.warn(e);
+  } catch {
+    // The next poll will retry.
   }
 }
 
@@ -594,7 +593,6 @@ async function search() {
     addHistory(keyword.value, player1.value, player2.value);
     activeTab.value = "results";
   } catch (e) {
-    console.warn(e);
     useErrorStore().add(e);
   } finally {
     busyState.release();

@@ -588,6 +588,7 @@ export const webAPI: Bridge = {
 
   // Log
   log(level: LogLevel, message: string): void {
+    /* eslint-disable no-console -- This method implements browser logging for the renderer. */
     switch (level) {
       case LogLevel.DEBUG:
         console.debug(message);
@@ -602,6 +603,7 @@ export const webAPI: Bridge = {
         console.error(message);
         break;
     }
+    /* eslint-enable no-console */
   },
 
   // MISC

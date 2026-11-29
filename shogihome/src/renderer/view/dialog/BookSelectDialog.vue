@@ -57,7 +57,6 @@ async function updateList() {
     busyState.retain();
     list.value = await api.listServerBook();
   } catch (e) {
-    console.warn(e);
     useErrorStore().add(e);
   } finally {
     busyState.release();

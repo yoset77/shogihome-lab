@@ -34,16 +34,11 @@ describe("store/confirm", () => {
   });
 
   it("settles a replaced asynchronous confirmation as cancelled", async () => {
-    const warning = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    try {
-      const store = createConfirmationStore();
-      const first = store.ask("First");
-      const second = store.ask("Second");
-      await expect(first).resolves.toBe(false);
-      store.ok();
-      await expect(second).resolves.toBe(true);
-    } finally {
-      warning.mockRestore();
-    }
+    const store = createConfirmationStore();
+    const first = store.ask("First");
+    const second = store.ask("Second");
+    await expect(first).resolves.toBe(false);
+    store.ok();
+    await expect(second).resolves.toBe(true);
   });
 });
