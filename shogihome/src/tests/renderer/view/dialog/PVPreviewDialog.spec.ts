@@ -94,9 +94,8 @@ describe.each([
     }
   });
 
-  it.runIf(component === PVPreviewDialog)(
-    "keeps the border-box width on mount, observer updates, and height-only resizes",
-    async () => {
+  if (component === PVPreviewDialog) {
+    it("keeps the border-box width on mount, observer updates, and height-only resizes", async () => {
       vi.stubGlobal("innerWidth", 500);
       vi.stubGlobal("innerHeight", 800);
       vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
@@ -125,12 +124,9 @@ describe.each([
       await nextTick();
       expect(board.props("maxSize").width).toBe(400);
       expect(board.props("maxSize").height).toBe(640);
-    },
-  );
+    });
 
-  it.runIf(component === PVPreviewDialog)(
-    "fits the board to the information area on narrow screens",
-    async () => {
+    it("fits the board to the information area on narrow screens", async () => {
       const wrapper = await mountDialog();
       const information = wrapper.get(".informations").element;
       expect(observe).toHaveBeenCalledWith(information, { box: "border-box" });
@@ -154,8 +150,8 @@ describe.each([
       }
       wrapper.unmount();
       expect(disconnect).toHaveBeenCalledOnce();
-    },
-  );
+    });
+  }
 
   it.each([0, 1, 3])(
     "jumps to the position after PV move %i without changing the main record",
