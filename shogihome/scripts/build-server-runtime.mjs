@@ -60,6 +60,8 @@ async function build() {
     }
     success("Server bundle found");
 
+    const nodeLicense = await readNodeLicenseText();
+
     step(2, "Creating clean output directory");
     fs.rmSync(CONFIG.outputDir, { recursive: true, force: true });
     fs.mkdirSync(path.join(CONFIG.outputDir, "dist", "server"), { recursive: true });
@@ -67,6 +69,7 @@ async function build() {
 
     step(3, "Copying Node runtime and server assets");
     copyNodeRuntime();
+    fs.writeFileSync(path.join(CONFIG.outputDir, "NODE-LICENSE.txt"), nodeLicense);
     copyFile(serverBundle, path.join(CONFIG.outputDir, "dist", "server", "server.js"));
     copyIfExists(
       path.join(CONFIG.serverOutDir, "node-worker"),
@@ -93,6 +96,37 @@ async function build() {
     }
     process.exit(1);
   }
+}
+
+async function readNodeLicenseText() {
+  const heading = "Node.js is licensed for use as follows:";
+  // Official archives place LICENSE beside node.exe or one level above bin/node.
+  const localLicense = path.resolve(
+    path.dirname(process.execPath),
+    process.platform === "win32" ? "." : "..",
+    "LICENSE",
+  );
+  let text;
+  try {
+    text = fs.readFileSync(localLicense, "utf8");
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+    text = "";
+  }
+  if (text.trimStart().startsWith(heading)) {
+    return text;
+  }
+
+  const url = `https://raw.githubusercontent.com/nodejs/node/${process.version}/LICENSE`;
+  const response = await fetch(url, { signal: AbortSignal.timeout(30_000) });
+  if (!response.ok) {
+    throw new Error(`Failed to fetch Node.js ${process.version} license: HTTP ${response.status}`);
+  }
+  const downloaded = await response.text();
+  if (!downloaded.trimStart().startsWith(heading)) {
+    throw new Error(`Invalid Node.js ${process.version} license`);
+  }
+  return downloaded;
 }
 
 function copyNodeRuntime() {

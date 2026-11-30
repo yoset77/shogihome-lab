@@ -40,6 +40,9 @@ jobs:
       - name: Audit Scripts
         run: npm run audit:scripts
 
+      - name: Generate web third-party notices
+        run: npm run license
+
       - name: Lint
         run: npm run lint
 

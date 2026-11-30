@@ -2,6 +2,7 @@
 name = "shogihome-lab-launcher"
 version = "1.24.0"
 edition = "2021"
+license = "MIT"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

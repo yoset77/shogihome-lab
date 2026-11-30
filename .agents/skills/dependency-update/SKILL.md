@@ -56,7 +56,19 @@ Choose checks by affected area and risk; do not require every platform or releas
 - Actions/tools: inspect changed inputs, outputs, permissions, runner requirements, and artifacts.
   PR CI does not prove a release-only workflow was executed.
 - Compare relevant security findings before/after, including build/CI exposure of dev dependencies.
-  Check license notice generation when distributed dependencies change.
+- When a distributed dependency or asset changes, consult the
+  [supplemental license sources](../../../shogihome/licenses/SOURCES.md). Update affected notices
+  and their source references as needed, then verify notice generation.
+- ONNX Runtime: when the resolved `onnxruntime-web` version changes, replace the old
+  `shogihome/licenses/onnxruntime/<version>/` directory with one for the new version containing
+  its upstream `LICENSE.txt` and `ThirdPartyNotices.txt`.
+  Run `npm run server:build` to verify they are copied alongside the WASM.
+- WebView2: when `webview2-com-sys` changes, check the SDK version of the bundled
+  `WebView2LoaderStatic.lib`. Review the loader notice and its source reference if the SDK changes.
+- Rust licenses: when a `Cargo.lock` changes, run `generate_rust_licenses.py` from the repository
+  root for each affected workspace using the invocation in the `Generate Rust third-party notices`
+  step of the [release workflow](../../../.github/workflows/release.yml).
+  For local verification, pass a fresh temporary output path to `--append`.
 
 Review the final diff, including automatic lint fixes. Report updates, deferrals with reasons,
 related Dependabot PRs, completed checks, and unavailable or CI-only verification. Do not claim an
