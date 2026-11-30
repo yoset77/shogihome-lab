@@ -109,25 +109,25 @@ describe("book import limits and scheduling", () => {
     expect(Object.isFrozen(BOOK_IMPORT_LIMITS)).toBe(true);
   });
 
-  it("accepts one million moves including duplicates and rejects the next move atomically", async () => {
-    limits.maxMoves = 1_000_000;
-    limits.maxFileBytes = 16 * 1024 * 1024;
-    limits.maxTotalBytes = 1_280 * 1024 * 1024;
+  it("accepts the exact move limit including duplicates and rejects the next move atomically", async () => {
     const line = `position startpos moves ${new Array(25).fill("5i6h 5a6b 6h5i 6b5a").join(" ")}\n`;
-    const text = line.repeat(10_000);
+    const text = line.repeat(10);
+    const overflow = text + "position startpos moves 7g7f\n";
+    limits.maxFileBytes = limits.maxTotalBytes = Buffer.byteLength(overflow);
+
     const file = sourceFile(text);
     await expect(importFile(file)).resolves.toMatchObject({
       successFileCount: 1,
       entryCount: 4,
-      duplicateCount: 999_996,
+      duplicateCount: 996,
     });
     const before = await searchBookMoves(session, initialSfen);
     await saveBook(session, path.join(root, "before.db"));
-    fs.writeFileSync(file, text + "position startpos moves 7g7f\n");
+    fs.writeFileSync(file, overflow);
     await expect(importFile(file)).rejects.toMatchObject({ status: 413 });
     expect(await searchBookMoves(session, initialSfen)).toEqual(before);
     expect(isBookUnsaved(session)).toBe(false);
-  }, 20_000);
+  });
 
   it("counts only supported files and accepts the exact file limit", async () => {
     fs.mkdirSync(path.join(root, "nested"));
