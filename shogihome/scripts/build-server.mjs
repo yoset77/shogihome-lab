@@ -58,19 +58,26 @@ async function build() {
 }
 
 function copyOnnxRuntimeAssets() {
-  const sourceDir = path.join(projectRoot, "node_modules", "onnxruntime-web", "dist");
-  const targetDir = path.join(serverOutDir, "ort-wasm");
-  if (!fs.existsSync(sourceDir)) {
-    throw new Error(`onnxruntime-web dist not found: ${sourceDir}`);
+  const packageDir = path.join(projectRoot, "node_modules", "onnxruntime-web");
+  const { version } = JSON.parse(fs.readFileSync(path.join(packageDir, "package.json"), "utf8"));
+  const noticesDir = path.join(projectRoot, "licenses", "onnxruntime", version);
+  const sources = [
+    ...onnxRuntimeAssetNames.map((file) => path.join(packageDir, "dist", file)),
+    path.join(noticesDir, "LICENSE.txt"),
+    path.join(noticesDir, "ThirdPartyNotices.txt"),
+  ];
+  for (const source of sources) {
+    const stat = fs.statSync(source, { throwIfNoEntry: false });
+    if (!stat?.isFile() || !stat.size) {
+      throw new Error(`Missing or empty ONNX Runtime distribution file: ${source}`);
+    }
   }
+
+  const targetDir = path.join(serverOutDir, "ort-wasm");
   fs.rmSync(targetDir, { recursive: true, force: true });
   fs.mkdirSync(targetDir, { recursive: true });
-  for (const fileName of onnxRuntimeAssetNames) {
-    const sourcePath = path.join(sourceDir, fileName);
-    if (!fs.existsSync(sourcePath)) {
-      throw new Error(`onnxruntime-web asset not found: ${sourcePath}`);
-    }
-    fs.copyFileSync(sourcePath, path.join(targetDir, fileName));
+  for (const source of sources) {
+    fs.copyFileSync(source, path.join(targetDir, path.basename(source)));
   }
 }
 

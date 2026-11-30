@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Render RUST-THIRD-PARTY-NOTICES.txt from `cargo about` JSON output.
 
-`cargo about generate` doubles as the license gate: it fails when a crate
-uses a license outside engine-wrapper/about.toml `accepted`. This script
-only formats the JSON it produces (stdlib only).
+`cargo about generate --fail` doubles as the license gate: it fails when a
+crate's license cannot be resolved or is not accepted by engine-wrapper/about.toml.
+This script only formats the JSON it produces (stdlib only).
 
 Usage (run from the repo root; --config is resolved against your working
 directory, not --manifest-dir):
@@ -74,7 +74,10 @@ def main() -> int:
         tmp_path = tmp.name
     try:
         subprocess.run(
-            ["cargo", "about", "generate", "--config", config, "--format", "json", "-o", tmp_path],
+            [
+                "cargo", "about", "generate", "--locked", "--fail", "--config", config,
+                "--format", "json", "-o", tmp_path,
+            ],
             cwd=args.manifest_dir,
             check=True,
         )
@@ -83,6 +86,8 @@ def main() -> int:
         Path(tmp_path).unlink(missing_ok=True)
 
     text, crate_count = render_section(args.section, data)
+    if not data["licenses"]:
+        raise ValueError(f"No Rust license texts generated for {args.section}")
 
     out = Path(args.append)
     out.parent.mkdir(parents=True, exist_ok=True)
