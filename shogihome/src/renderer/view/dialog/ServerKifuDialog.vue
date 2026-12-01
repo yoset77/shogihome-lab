@@ -263,8 +263,26 @@ export function getServerKifuBoardControlScale(boardSize: number, isMobile: bool
               <div class="kifu-metadata row">
                 <span v-if="entry.start_date" class="metadata-item">{{ entry.start_date }}</span>
                 <span v-if="entry.event" class="metadata-item">{{ entry.event }}</span>
-                <span v-if="entry.black_name || entry.white_name" class="metadata-item">
-                  {{ entry.black_name || "?" }} vs {{ entry.white_name || "?" }}
+                <span
+                  v-if="entry.black_name || entry.white_name || isDecisiveOutcome(entry.outcome)"
+                  class="metadata-item kifu-players"
+                >
+                  <template v-for="side in playerSides" :key="side">
+                    <template v-if="side === 'white'"> vs </template>
+                    <span>
+                      {{ entry[`${side}_name`] || "?" }}
+                      <span
+                        v-if="isDecisiveOutcome(entry.outcome)"
+                        class="outcome-mark"
+                        role="img"
+                        :aria-label="
+                          entry.outcome === `${side}Win` ? t.kifuOutcomeWinner : t.kifuOutcomeLoser
+                        "
+                      >
+                        {{ entry.outcome === `${side}Win` ? "〇" : "●" }}
+                      </span>
+                    </span>
+                  </template>
                 </span>
                 <span v-if="entry.strategy" class="metadata-item">
                   {{ t.strategy }}:
@@ -360,7 +378,7 @@ import { getPieceImageURLTemplate } from "@/common/settings/app";
 import { BoardLayoutType } from "@/common/settings/layout";
 import { IconType } from "@/renderer/assets/icons";
 import { useServerKifuStore } from "@/renderer/store/serverKifu";
-import { KifuListEntry, KifuPreviewTarget } from "@/common/file/record";
+import { KifuListEntry, KifuPreviewTarget, type KifuSearchResult } from "@/common/file/record";
 import {
   getStrategyName,
   searchableStrategies,
@@ -371,6 +389,12 @@ import SfenExportDialog from "./SfenExportDialog.vue";
 import KifuStatisticsDialog from "./KifuStatisticsDialog.vue";
 
 const store = useStore();
+const playerSides = ["black", "white"] as const;
+
+function isDecisiveOutcome(outcome: KifuSearchResult["outcome"]) {
+  return outcome === "blackWin" || outcome === "whiteWin";
+}
+
 const dialogFrame = ref<InstanceType<typeof DialogFrame>>();
 const ghostTeleportTarget = computed(() => dialogFrame.value?.dialog ?? "body");
 const {

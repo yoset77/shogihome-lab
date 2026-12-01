@@ -68,6 +68,27 @@ describe("KifuStatisticsDialog", () => {
     wrapper.unmount();
   });
 
+  it("shows four outcome categories and reports records not yet indexed separately", async () => {
+    getStatistics.mockResolvedValue({
+      ...result(5),
+      outcomes: { blackWin: 2, whiteWin: 1, draw: 1, none: 0, unindexed: 1 },
+    });
+    const wrapper = mountDialog({ keyword: "executed" }, 5);
+    await flushPromises();
+    expect(
+      wrapper
+        .findAll(".outcomes tbody tr")
+        .map((row) => row.findAll("td").map((cell) => cell.text())),
+    ).toEqual([
+      [t.blackWin, "2", "40.0%"],
+      [t.whiteWin, "1", "20.0%"],
+      [t.kifuOutcomeDraw, "1", "20.0%"],
+      [t.kifuOutcomeNone, "0", "0.0%"],
+    ]);
+    expect(wrapper.text()).toContain(t.kifuOutcomeUnindexed(1));
+    wrapper.unmount();
+  });
+
   it("aggregates next moves for position search and keeps missing states apart", async () => {
     getStatistics.mockResolvedValue({
       ...result(3),

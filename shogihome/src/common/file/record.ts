@@ -11,6 +11,7 @@ import {
   exportJKFString,
 } from "tsshogi";
 import type { SearchableStrategy, StrategySource } from "@/common/kifu/strategy_taxonomy";
+import type { KifuOutcome } from "@/common/kifu/outcome";
 import { importJKFSafely, MAX_JKF_BYTES } from "./jkf";
 import { t } from "@/common/i18n";
 
@@ -59,12 +60,26 @@ export function importRecordFromBuffer(
   format: RecordFileFormat,
   option?: { autoDetect?: boolean },
 ): Record | Error {
+  const imported = importRecordWithTextFromBuffer(data, format, option);
+  return imported instanceof Error ? imported : imported.record;
+}
+
+export function importRecordWithTextFromBuffer(
+  data: Uint8Array,
+  format: RecordFileFormat,
+  option?: { autoDetect?: boolean },
+): { record: Record; text: string } | Error {
   if (format === RecordFileFormat.JKF && data.byteLength > MAX_JKF_BYTES)
     return new Error(t.jkfImportLimit);
   const text = decodeText(data, {
     encoding: getRecommendedEncodingByFileFormat(format),
     autoDetect: option?.autoDetect,
   });
+  const record = importRecordFromText(text, format);
+  return record instanceof Error ? record : { record, text };
+}
+
+function importRecordFromText(text: string, format: RecordFileFormat): Record | Error {
   switch (format) {
     case RecordFileFormat.KIF:
     case RecordFileFormat.KIFU:
@@ -150,6 +165,8 @@ export interface KifuSearchResult {
   strategy?: SearchableStrategy;
   strategy_raw?: string;
   strategy_source?: StrategySource;
+  // null/undefined: outcome not indexed yet.
+  outcome?: KifuOutcome | null;
   indexed_at: number;
   matched_ply?: number;
   matched_sfen?: string;

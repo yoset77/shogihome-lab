@@ -35,6 +35,28 @@
           <div v-if="countChanged" class="warning">{{ t.kifuStatisticsCountChanged }}</div>
           <div v-if="statistics.total === 0">{{ t.noKifuFound }}</div>
           <template v-else>
+            <section v-if="outcomes.length">
+              <h3>{{ t.kifuOutcome }}</h3>
+              <p v-if="statistics.outcomes && statistics.outcomes.unindexed > 0" class="note">
+                {{ t.kifuOutcomeUnindexed(statistics.outcomes.unindexed) }}
+              </p>
+              <table class="outcomes">
+                <thead>
+                  <tr>
+                    <th>{{ t.kifuOutcome }}</th>
+                    <th>{{ t.kifuStatisticsCount }}</th>
+                    <th>{{ t.kifuStatisticsRatio }}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="row in outcomes" :key="row.outcome">
+                    <td>{{ outcomeName(row.outcome) }}</td>
+                    <td>{{ row.count }}</td>
+                    <td>{{ row.percentage }}%</td>
+                  </tr>
+                </tbody>
+              </table>
+            </section>
             <section>
               <h3>{{ t.strategy }}</h3>
               <p class="note">{{ t.kifuStatisticsStrategyNote }}</p>
@@ -128,6 +150,7 @@ import { onMounted, onUnmounted } from "vue";
 import { t } from "@/common/i18n";
 import { KIFU_STATISTICS_PLAYER_LIMIT } from "@/common/file/kifu_statistics";
 import type { KifuSearchQuery } from "@/common/file/sfen_export";
+import type { KifuOutcome } from "@/common/kifu/outcome";
 import { getStrategyName } from "@/common/kifu/strategy";
 import { useKifuStatistics } from "@/renderer/store/kifuStatistics";
 import DialogFrame from "./DialogFrame.vue";
@@ -141,12 +164,24 @@ const {
   error,
   players,
   otherPlayers,
+  outcomes,
   strategies,
   nextMoves,
   countChanged,
   reload,
   dispose,
 } = useKifuStatistics(props.search, props.searchResultCount);
+
+function outcomeName(outcome: KifuOutcome): string {
+  switch (outcome) {
+    case "draw":
+      return t.kifuOutcomeDraw;
+    case "none":
+      return t.kifuOutcomeNone;
+    default:
+      return t[outcome];
+  }
+}
 
 function strategyName(strategy: string): string {
   if (strategy === "raw-only") return t.kifuStatisticsRawStrategy;

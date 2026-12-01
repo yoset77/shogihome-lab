@@ -202,6 +202,29 @@ describe("ServerKifuDialog search result behavior", () => {
     wrapper.unmount();
   });
 
+  it("puts the win and loss marks next to the corresponding players only for decisive games", async () => {
+    const state = useServerKifuStore();
+    state.searchResults.value.forEach((file, i) => {
+      file.black_name = "Black Player";
+      file.white_name = "White Player";
+      file.outcome = (["blackWin", "whiteWin", "draw", "none"] as const)[i];
+    });
+    state.searchResults.value.push({ ...state.searchResults.value[0], id: 5, outcome: null });
+    const wrapper = mountDialog();
+    const players = wrapper.findAll(".kifu-players");
+    expect(players.map((row) => row.text().replace(/\s+/g, " "))).toEqual([
+      "Black Player 〇 vs White Player ●",
+      "Black Player ● vs White Player 〇",
+      "Black Player vs White Player",
+      "Black Player vs White Player",
+      "Black Player vs White Player",
+    ]);
+    expect(
+      players[1].findAll(".outcome-mark").map((mark) => mark.attributes("aria-label")),
+    ).toEqual([t.kifuOutcomeLoser, t.kifuOutcomeWinner]);
+    wrapper.unmount();
+  });
+
   it.each([true, false])(
     "opens a result at its match and closes only on success (%s)",
     async (opened) => {

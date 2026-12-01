@@ -30,6 +30,7 @@ const kifuIndexMock = vi.hoisted(() => ({
     strategies: [{ strategy: "unclassified", count: 1 }],
     players: [{ name: "A", black: 1, white: 1, total: 2 }],
     otherPlayers: { black: 0, white: 0, total: 0 },
+    outcomes: { blackWin: 1, whiteWin: 0, draw: 0, none: 0, unindexed: 0 },
     nextMoves: [{ move: "☗２五歩", count: 1 }],
   })),
 }));
@@ -371,6 +372,7 @@ describe("Kifu search API", () => {
       strategies: [{ strategy: "unclassified", count: 1 }],
       players: [{ name: "A", black: 1, white: 1, total: 2 }],
       otherPlayers: { black: 0, white: 0, total: 0 },
+      outcomes: { blackWin: 1, whiteWin: 0, draw: 0, none: 0, unindexed: 0 },
       nextMoves: [{ move: "☗２五歩", count: 1 }],
     });
     expect(kifuIndexMock.getKifuSearchStatistics).toHaveBeenCalledWith({
