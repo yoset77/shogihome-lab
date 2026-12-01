@@ -1,4 +1,5 @@
 import type { StrategySearchFilter } from "@/common/kifu/strategy_taxonomy";
+import type { KifuOutcome } from "@/common/kifu/outcome";
 
 export interface KifuSearchQuery {
   sfen?: string;
@@ -8,6 +9,7 @@ export interface KifuSearchQuery {
   isStrictTurn?: boolean;
   startDate?: string;
   strategy?: StrategySearchFilter;
+  outcome?: KifuOutcome;
 }
 
 export interface SfenExportRequest {

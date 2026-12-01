@@ -1,7 +1,7 @@
 <template>
   <div style="display: inline-block">
     <div class="row wrap">
-      <select v-model="selected" size="1">
+      <select :id="selectId" v-model="selected" size="1">
         <option v-for="option in options" :key="option.value" :value="option.value">
           {{ option.label }}
         </option>
@@ -28,6 +28,10 @@ const props = defineProps({
   options: {
     type: Array as PropType<Option[]>,
     required: true,
+  },
+  selectId: {
+    type: String,
+    default: undefined,
   },
   freeTextLabel: {
     type: String,

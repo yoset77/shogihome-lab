@@ -217,6 +217,16 @@ export function getServerKifuBoardControlScale(boardSize: number, isMobile: bool
                 :allow-free-text="false"
               />
             </div>
+            <div class="search-row row align-center outcome-filter">
+              <label :for="outcomeSelectId" class="label">{{ t.kifuOutcome }}</label>
+              <ComboBox
+                v-model="searchOutcome"
+                :select-id="outcomeSelectId"
+                class="flex-1"
+                :options="outcomeOptions"
+                :allow-free-text="false"
+              />
+            </div>
           </div>
         </div>
       </div>
@@ -360,7 +370,7 @@ export function getServerKifuBoardControlScale(boardSize: number, isMobile: bool
 </template>
 
 <script setup lang="ts">
-import { t } from "@/common/i18n";
+import { getKifuOutcomeName, t } from "@/common/i18n";
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useStore } from "@/renderer/store";
 import api from "@/renderer/ipc/api";
@@ -378,7 +388,9 @@ import { getPieceImageURLTemplate } from "@/common/settings/app";
 import { BoardLayoutType } from "@/common/settings/layout";
 import { IconType } from "@/renderer/assets/icons";
 import { useServerKifuStore } from "@/renderer/store/serverKifu";
+import { issueDOMID } from "@/renderer/helpers/unique";
 import { KifuListEntry, KifuPreviewTarget, type KifuSearchResult } from "@/common/file/record";
+import { kifuOutcomes } from "@/common/kifu/outcome";
 import {
   getStrategyName,
   searchableStrategies,
@@ -408,6 +420,7 @@ const {
   searchYear,
   searchMonth,
   searchStrategy,
+  searchOutcome,
   searchResults,
   searchResultCount,
   lastExecutedSearch,
@@ -492,6 +505,11 @@ const strategyOptions = computed(() => [
     label: getStrategyName(strategy),
   })),
   { value: UNCLASSIFIED_STRATEGY, label: t.unclassified },
+]);
+const outcomeSelectId = issueDOMID();
+const outcomeOptions = computed(() => [
+  { value: "", label: t.all },
+  ...kifuOutcomes.map((outcome) => ({ value: outcome, label: getKifuOutcomeName(outcome) })),
 ]);
 
 const searchPosition = computed(() => searchRecord.value.position);
@@ -606,6 +624,7 @@ async function search() {
       sfen: sfen,
       startDate: startDate,
       strategy: searchStrategy.value || undefined,
+      outcome: searchOutcome.value || undefined,
     };
     const [results, count] = await Promise.all([
       api.searchServerKifu(params),
@@ -820,6 +839,12 @@ onUnmounted(() => {
 .search-row .separator {
   color: var(--text-color-sub);
 }
+.outcome-filter > .flex-1 {
+  min-width: 0;
+}
+.outcome-filter :deep(select) {
+  max-width: calc(100% - 4px);
+}
 .swap-players-btn {
   padding-right: 10px;
   padding-left: 10px;
@@ -1015,6 +1040,9 @@ onUnmounted(() => {
   .search-row {
     flex-wrap: wrap;
     row-gap: 4px;
+  }
+  .search-row.outcome-filter {
+    flex-wrap: nowrap;
   }
   .search-row > .flex-1 {
     flex: 1;

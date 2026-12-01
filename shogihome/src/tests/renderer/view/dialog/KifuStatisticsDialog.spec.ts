@@ -34,19 +34,21 @@ describe("KifuStatisticsDialog", () => {
   });
 
   it("loads statistics on demand and uses the executed query for recalculation", async () => {
-    const query = { keyword: "executed" };
+    const query: KifuSearchQuery = { keyword: "executed", outcome: "blackWin" };
     const wrapper = mountDialog(query);
     await flushPromises();
     expect(wrapper.text()).toContain(t.kifuStatisticsTargetCount(125));
     expect(wrapper.text()).toContain("100.0%");
     expect(wrapper.text()).toContain(t.kifuStatisticsMissingPlayer);
+    expect(wrapper.get(".conditions").text()).toContain(t.blackWin);
     expect(wrapper.find(".players tfoot").exists()).toBe(false);
     query.keyword = "edited";
+    query.outcome = "whiteWin";
     await wrapper.setProps({ search: { keyword: "new form" } });
     expect(getStatistics).toHaveBeenCalledTimes(1);
     await wrapper.find(".main-buttons button").trigger("click");
     await flushPromises();
-    expect(getStatistics).toHaveBeenLastCalledWith({ keyword: "executed" });
+    expect(getStatistics).toHaveBeenLastCalledWith({ keyword: "executed", outcome: "blackWin" });
     wrapper.unmount();
   });
 

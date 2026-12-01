@@ -8,10 +8,16 @@ import ServerKifuDialog from "@/renderer/view/dialog/ServerKifuDialog.vue";
 import BoardView from "@/renderer/view/primitive/BoardView.vue";
 import ComboBox from "@/renderer/view/primitive/ComboBox.vue";
 
+const { searchServerKifu, countServerKifu } = vi.hoisted(() => ({
+  searchServerKifu: vi.fn(async () => []),
+  countServerKifu: vi.fn(async () => 0),
+}));
 vi.mock("@/renderer/ipc/api", () => ({
   default: {
     listServerKifu: vi.fn(async () => []),
     getServerKifuIndexStatus: vi.fn(async () => ({ total: 0, indexed: 0, isIndexing: false })),
+    searchServerKifu,
+    countServerKifu,
   },
 }));
 const closeModalDialog = vi.hoisted(() => vi.fn());
@@ -66,6 +72,7 @@ describe("ServerKifuDialog search result behavior", () => {
     state.player2.value = "";
     state.isStrictTurn.value = false;
     state.searchStrategy.value = "";
+    state.searchOutcome.value = "";
     state.lastExecutedSearch.value = { sfen: state.searchRecord.value.position.sfen };
     state.searchResultCount.value = 4;
     state.searchResults.value = ["☗７六歩", "投了", "", null].map((next_move, id) => ({
@@ -91,6 +98,7 @@ describe("ServerKifuDialog search result behavior", () => {
     state.player2.value = "";
     state.isStrictTurn.value = false;
     state.searchStrategy.value = "";
+    state.searchOutcome.value = "";
     state.searchRecord.value.clear(new Position());
   });
 
@@ -335,6 +343,47 @@ describe("ServerKifuDialog search result behavior", () => {
     const metadata = wrapper.find(".kifu-metadata").text();
     expect(metadata).toContain("矢倉");
     expect(metadata).toContain(t.automaticallyInferredStrategy);
+    wrapper.unmount();
+  });
+
+  it("runs a search with the selected outcome and remembers the executed filter", async () => {
+    const state = useServerKifuStore();
+    state.activeTab.value = "search";
+    const wrapper = mountDialog();
+    const row = wrapper.get(".outcome-filter");
+    const filter = row.getComponent(ComboBox);
+    expect(filter.props()).toMatchObject({
+      modelValue: "",
+      allowFreeText: false,
+      selectId: row.get("label").attributes("for"),
+      options: [
+        { value: "", label: t.all },
+        { value: "blackWin", label: t.blackWin },
+        { value: "whiteWin", label: t.whiteWin },
+        { value: "draw", label: t.draw },
+        { value: "none", label: t.kifuOutcomeNone },
+      ],
+    });
+    filter.vm.$emit("update:modelValue", "whiteWin");
+    await wrapper.get(".execute-search-btn").trigger("click");
+    await flushPromises();
+    expect(searchServerKifu).toHaveBeenLastCalledWith(
+      expect.objectContaining({ outcome: "whiteWin" }),
+    );
+    expect(countServerKifu).toHaveBeenLastCalledWith(
+      expect.objectContaining({ outcome: "whiteWin" }),
+    );
+    expect(state.lastExecutedSearch.value?.outcome).toBe("whiteWin");
+
+    state.activeTab.value = "search";
+    await flushPromises();
+    filter.vm.$emit("update:modelValue", "");
+    await wrapper.get(".execute-search-btn").trigger("click");
+    await flushPromises();
+    expect(searchServerKifu).toHaveBeenLastCalledWith(
+      expect.objectContaining({ outcome: undefined }),
+    );
+    expect(state.lastExecutedSearch.value?.outcome).toBeUndefined();
     wrapper.unmount();
   });
 

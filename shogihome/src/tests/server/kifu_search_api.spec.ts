@@ -173,7 +173,7 @@ describe("Kifu search API", () => {
   );
 
   it.each([undefined, false, true])(
-    "round-trips renderer turn filters through every search API: %s",
+    "round-trips renderer outcome and turn filters through every search API: %s",
     async (isStrictTurn) => {
       sfenMock.getNormalizedSfenAndHash.mockReturnValue({ sfen: "normalized sfen", hash: 123n });
       kifuIndexMock.getKifuSearchCount.mockReturnValue(1);
@@ -190,6 +190,7 @@ describe("Kifu search API", () => {
         isStrictTurn,
         startDate: "2024",
         strategy: "unclassified" as const,
+        outcome: "blackWin" as const,
       };
 
       await expect(webAPI.searchServerKifu({ ...params, limit: 10, offset: 0 })).resolves.toEqual(
@@ -213,9 +214,9 @@ describe("Kifu search API", () => {
       expect(kifuIndexMock.getKifuSearchStatistics).toHaveBeenCalledWith(normalized);
       expect(fetch).toHaveBeenCalledTimes(3);
       for (const [input] of fetch.mock.calls) {
-        expect(new URL(String(input)).searchParams.get("isStrictTurn")).toBe(
-          isStrictTurn ? "true" : null,
-        );
+        const query = new URL(String(input)).searchParams;
+        expect(query.get("isStrictTurn")).toBe(isStrictTurn ? "true" : null);
+        expect(query.get("outcome")).toBe("blackWin");
       }
     },
   );
@@ -259,7 +260,7 @@ describe("Kifu search API", () => {
     );
   });
 
-  const oversizedQueries: Record<string, string>[] = [
+  const invalidSearchQueries: Record<string, string>[] = [
     { keyword: "x".repeat(1025) },
     { keyword: Array(17).fill("x").join(" ") },
     { keyword: "x".repeat(129) },
@@ -267,9 +268,10 @@ describe("Kifu search API", () => {
     { player2: "x".repeat(129) },
     { startDate: "x".repeat(33) },
     { sfen: "x".repeat(1025) },
+    { outcome: "unindexed" },
   ];
-  it.each(oversizedQueries)(
-    "rejects over-budget inputs at every search entry point: %j",
+  it.each(invalidSearchQueries)(
+    "rejects invalid filters at every search entry point: %j",
     async (search) => {
       const query = new URLSearchParams(search).toString();
       for (const route of ["/search", "/search/count", "/search/statistics"]) {
@@ -303,6 +305,7 @@ describe("Kifu search API", () => {
   it.each([
     "keyword=a&keyword=b",
     "player1=a&player1=b",
+    "outcome=blackWin&outcome=whiteWin",
     "isStrictTurn=invalid",
     "isStrictTurn=true&isStrictTurn=false",
     "isStrictTurn=&isStrictTurn=false",

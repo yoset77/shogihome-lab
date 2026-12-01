@@ -54,6 +54,7 @@ const toKifuSearchQuery = (params: KifuSearchQuery) => ({
   isStrictTurn: params.isStrictTurn ? "true" : undefined,
   startDate: params.startDate,
   strategy: params.strategy,
+  outcome: params.outcome,
 });
 
 enum STORAGE_KEY {

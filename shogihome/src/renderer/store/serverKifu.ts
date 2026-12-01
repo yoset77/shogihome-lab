@@ -3,6 +3,7 @@ import { KifuSearchResult } from "@/common/file/record";
 import { Record as TssRecord } from "tsshogi";
 import type { KifuSearchQuery, SfenExportJobStatus } from "@/common/file/sfen_export";
 import type { StrategySearchFilter } from "@/common/kifu/strategy_taxonomy";
+import type { KifuOutcome } from "@/common/kifu/outcome";
 
 export type ServerKifuTab = "list" | "search" | "results";
 
@@ -19,6 +20,7 @@ const searchByPosition = ref(localStorage.getItem("serverKifuSearchByPosition") 
 const searchYear = ref("");
 const searchMonth = ref("");
 const searchStrategy = ref<StrategySearchFilter | "">("");
+const searchOutcome = ref<KifuOutcome | "">("");
 const searchResults = ref<KifuSearchResult[]>([]);
 const searchResultCount = ref(0);
 const lastExecutedSearch = ref<KifuSearchQuery>();
@@ -111,6 +113,7 @@ export function useServerKifuStore() {
     searchYear,
     searchMonth,
     searchStrategy,
+    searchOutcome,
     searchResults,
     searchResultCount,
     lastExecutedSearch,

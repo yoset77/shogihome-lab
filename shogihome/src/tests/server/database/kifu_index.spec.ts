@@ -645,6 +645,38 @@ describe("server/database/kifu_index", () => {
     expect(getKifuSearchStatistics({}).total).toBe(1);
   });
 
+  it("applies each outcome filter to results, counts, statistics and file paths", () => {
+    const outcomes = ["blackWin", "whiteWin", "draw", "none"] as const;
+    const position = { sfenHash: 100n, sfen: "shared" };
+    const positions = [{ sfen_hash: 100n, sfen: "shared", ply: 5 }];
+    for (const outcome of [...outcomes, null]) {
+      upsertKifuFile({ ...makeMetadata(`matching-${outcome}.kif`), outcome }, positions);
+    }
+    upsertKifuFile({ ...makeMetadata("other-blackWin.kif"), outcome: "blackWin" }, positions);
+    upsertKifuFile({ ...makeMetadata("matching-elsewhere.kif"), outcome: "blackWin" }, []);
+
+    for (const outcome of outcomes) {
+      const query = { ...position, keyword: "matching", outcome };
+      const path = `matching-${outcome}.kif`;
+      expect(searchKifu(query)).toMatchObject([{ file_path: path, outcome }]);
+      expect(getKifuSearchCount(query)).toBe(1);
+      expect(getKifuSearchFilePaths(query)).toEqual([path]);
+      expect(getKifuSearchStatistics(query)).toMatchObject({
+        total: 1,
+        outcomes: {
+          blackWin: 0,
+          whiteWin: 0,
+          draw: 0,
+          none: 0,
+          unindexed: 0,
+          [outcome]: 1,
+        },
+      });
+    }
+    expect(getKifuSearchCount({ ...position, keyword: "matching" })).toBe(5);
+    expect(getKifuSearchCount({ outcome: "blackWin" })).toBe(3);
+  });
+
   it("migrates version one without discarding strategies and distinguishes unavailable next moves", () => {
     upsertKifuFile(
       {
