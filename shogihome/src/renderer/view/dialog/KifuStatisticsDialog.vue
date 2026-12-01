@@ -16,6 +16,8 @@
             <dd>{{ query.startDate || t.all }}</dd>
             <dt>{{ t.strategy }}</dt>
             <dd>{{ strategyName(query.strategy || "") || t.all }}</dd>
+            <dt>{{ t.kifuOutcome }}</dt>
+            <dd>{{ query.outcome ? getKifuOutcomeName(query.outcome) : t.all }}</dd>
             <template v-if="query.sfen"
               ><dt>{{ t.searchByPosition }}</dt>
               <dd class="sfen">{{ query.sfen }}</dd></template
@@ -50,7 +52,11 @@
                 </thead>
                 <tbody>
                   <tr v-for="row in outcomes" :key="row.outcome">
-                    <td>{{ outcomeName(row.outcome) }}</td>
+                    <td>
+                      {{
+                        row.outcome === "draw" ? t.kifuOutcomeDraw : getKifuOutcomeName(row.outcome)
+                      }}
+                    </td>
                     <td>{{ row.count }}</td>
                     <td>{{ row.percentage }}%</td>
                   </tr>
@@ -147,10 +153,9 @@
 
 <script setup lang="ts">
 import { onMounted, onUnmounted } from "vue";
-import { t } from "@/common/i18n";
+import { getKifuOutcomeName, t } from "@/common/i18n";
 import { KIFU_STATISTICS_PLAYER_LIMIT } from "@/common/file/kifu_statistics";
 import type { KifuSearchQuery } from "@/common/file/sfen_export";
-import type { KifuOutcome } from "@/common/kifu/outcome";
 import { getStrategyName } from "@/common/kifu/strategy";
 import { useKifuStatistics } from "@/renderer/store/kifuStatistics";
 import DialogFrame from "./DialogFrame.vue";
@@ -171,17 +176,6 @@ const {
   reload,
   dispose,
 } = useKifuStatistics(props.search, props.searchResultCount);
-
-function outcomeName(outcome: KifuOutcome): string {
-  switch (outcome) {
-    case "draw":
-      return t.kifuOutcomeDraw;
-    case "none":
-      return t.kifuOutcomeNone;
-    default:
-      return t[outcome];
-  }
-}
 
 function strategyName(strategy: string): string {
   if (strategy === "raw-only") return t.kifuStatisticsRawStrategy;

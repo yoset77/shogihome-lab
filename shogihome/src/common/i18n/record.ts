@@ -1,4 +1,5 @@
 import { RecordMetadataKey } from "tsshogi";
+import type { KifuOutcome } from "@/common/kifu/outcome";
 import { t } from "./translation_table.js";
 
 export function getRecordMetadataName(key: RecordMetadataKey): string {
@@ -70,4 +71,8 @@ export function getRecordMetadataName(key: RecordMetadataKey): string {
     case RecordMetadataKey.AWARD:
       return t.award;
   }
+}
+
+export function getKifuOutcomeName(outcome: KifuOutcome): string {
+  return outcome === "none" ? t.kifuOutcomeNone : t[outcome];
 }

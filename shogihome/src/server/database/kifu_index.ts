@@ -2,6 +2,7 @@ import { DatabaseSync, type StatementSync } from "node:sqlite";
 import path from "node:path";
 import fs from "node:fs";
 import type { KifuSearchResult } from "@/common/file/record";
+import type { KifuSearchQuery } from "@/common/file/sfen_export";
 import type { KifuOutcome } from "@/common/kifu/outcome";
 import { readKifuSearchQuery, validateKifuSearchPagination } from "@/common/file/kifu_search";
 import {
@@ -11,7 +12,6 @@ import {
 import {
   UNCLASSIFIED_STRATEGY,
   type SearchableStrategy,
-  type StrategySearchFilter,
   type StrategySource,
 } from "@/common/kifu/strategy_taxonomy";
 
@@ -228,15 +228,8 @@ export interface KifuPositionData {
   is_variation?: boolean;
 }
 
-export interface KifuSearchParams {
+export interface KifuSearchParams extends KifuSearchQuery {
   sfenHash?: bigint;
-  sfen?: string;
-  keyword?: string;
-  player1?: string;
-  player2?: string;
-  isStrictTurn?: boolean;
-  startDate?: string;
-  strategy?: StrategySearchFilter;
   limit?: number;
   offset?: number;
 }
@@ -533,6 +526,11 @@ function buildKifuSearchSql(params: KifuSearchParams): KifuSearchSql {
   } else if (params.strategy) {
     conditions.push("f.strategy = ?");
     args.push(params.strategy);
+  }
+
+  if (params.outcome) {
+    conditions.push("f.outcome = ?");
+    args.push(params.outcome);
   }
 
   return {

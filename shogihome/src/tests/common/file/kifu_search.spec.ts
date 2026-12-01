@@ -25,6 +25,9 @@ export const invalidKifuSearchQueries = [
   { isStrictTurn: "false" },
   { isStrictTurn: "true" },
   { strategy: "unsupported" },
+  { outcome: "unindexed" },
+  { outcome: null },
+  { outcome: ["blackWin", "whiteWin"] },
 ];
 
 describe("shared record search validation", () => {
@@ -41,6 +44,7 @@ describe("shared record search validation", () => {
       startDate: "2026/11/07",
       isStrictTurn: true,
       strategy: "unclassified" as const,
+      outcome: "draw" as const,
     };
     expect(query.keyword).toHaveLength(MAX_KIFU_KEYWORD_LENGTH);
     expect(readKifuSearchQuery(query)).toEqual(query);
@@ -52,6 +56,10 @@ describe("shared record search validation", () => {
     expect(
       readKifuSearchQuery({ keyword: "x".repeat(MAX_KIFU_KEYWORD_WORD_LENGTH) }).keyword,
     ).toHaveLength(MAX_KIFU_KEYWORD_WORD_LENGTH);
+  });
+
+  it("omits an empty outcome filter", () => {
+    expect(readKifuSearchQuery({ outcome: "" })).toEqual({});
   });
 
   it("allows bounded numeric pagination including the default values", () => {
