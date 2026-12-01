@@ -123,6 +123,85 @@ describe("server/kifu_index/engine", () => {
     expect(result.metadata.white_name).toBe("上手次郎");
   });
 
+  it.each([
+    ["投了", "blackWin"],
+    ["反則勝ち", "whiteWin"],
+    ["入玉勝ち", "whiteWin"],
+    ["千日手", "draw"],
+    ["持将棋", "draw"],
+    ["引き分け", "draw"],
+    ["トライ", "blackWin"],
+    ["中断", "none"],
+  ])("indexes a KIF mainline ending of %s as %s", async (ending, outcome) => {
+    const filename = "main.kif";
+    fs.writeFileSync(
+      path.join(tempDir, filename),
+      `戦型：角換わり\n手数----指手----\n1 ７六歩(77)\n2 ${ending}\n`,
+    );
+    await expect(parseKifuFile(tempDir, filename)).resolves.toMatchObject({
+      metadata: { outcome },
+    });
+  });
+
+  it("does not take a KIF result from the footer or a variation", async () => {
+    const filename = "unfinished.kif";
+    fs.writeFileSync(
+      path.join(tempDir, filename),
+      "手数----指手----\n1 ７六歩(77)\nまで1手で先手の勝ち\n\n変化：1手\n1 ２六歩(27)\n2 投了\n",
+    );
+    await expect(parseKifuFile(tempDir, filename)).resolves.toMatchObject({
+      metadata: { outcome: "none" },
+    });
+  });
+
+  it("ignores a KIF variation that extends the same moves as the mainline", async () => {
+    const filename = "unfinished.kifu";
+    fs.writeFileSync(
+      path.join(tempDir, filename),
+      "手数----指手----\n1 ７六歩(77)\n\n変化：1手\n1 ７六歩(77)\n2 投了\n",
+    );
+    await expect(parseKifuFile(tempDir, filename)).resolves.toMatchObject({
+      metadata: { outcome: "none" },
+    });
+  });
+
+  it.each([
+    ["game.ki2", "▲７六歩\nまで1手で後手の勝ち\n", "whiteWin"],
+    ["game.ki2u", "▲７六歩\nまで1手で時間切れにより後手の勝ち\n", "whiteWin"],
+    ["game.ki2", "▲７六歩\nまで1手で先手の反則負け\n", "whiteWin"],
+    ["game.ki2", "▲７六歩\nまで1手で投了\n", "blackWin"],
+    ["game.ki2", "▲７六歩\n変化：1手\n▲２六歩\nまで1手で後手の勝ち\n", "none"],
+    ["game.ki2", "▲７六歩\n変化：2手\nまで1手で後手の勝ち\n", "none"],
+    [
+      "game.ki2",
+      "変化：1手\n▲７六歩\nまで1手で後手の勝ち\n\n変化：1手\n▲２六歩\nまで1手で先手の勝ち\n",
+      "whiteWin",
+    ],
+    ["game.ki2", "手合割：香落ち\n上手番\n△３四歩\nまで1手で下手の勝ち\n", "blackWin"],
+  ])("uses the mainline KI2 result in %s from %j", async (filename, source, outcome) => {
+    fs.writeFileSync(
+      path.join(tempDir, filename),
+      encodeText(source, filename.endsWith(".ki2") ? "SJIS" : "UTF8"),
+    );
+    await expect(parseKifuFile(tempDir, filename)).resolves.toMatchObject({
+      metadata: { outcome },
+    });
+  });
+
+  it.each([
+    ["game.csa", "PI\n+\n+7776FU\n%TIME_UP\n", "blackWin"],
+    ["handicap.csa", "PI82HI\n-\n%KACHI\n", "whiteWin"],
+    ["max-moves.csa", "PI\n+\n+7776FU\n%MAX_MOVES\n", "draw"],
+    ["game.jkf", '{"header":{},"moves":[{},{"special":"SENNICHITE"}]}', "draw"],
+    ["max-moves.jkf", '{"header":{},"moves":[{},{"special":"MAX_MOVES"}]}', "draw"],
+    ["game.jkf", '{"header":{},"moves":[{"forks":[[{"special":"TORYO"}]]}]}', "none"],
+  ])("indexes the parsed outcome of %s", async (filename, source, outcome) => {
+    fs.writeFileSync(path.join(tempDir, filename), source);
+    await expect(parseKifuFile(tempDir, filename)).resolves.toMatchObject({
+      metadata: { outcome },
+    });
+  });
+
   it("indexes one representative continuation and preserves variation and ending states", async () => {
     fs.copyFileSync(
       "src/tests/testdata/kifu-search/transpositions.kif",

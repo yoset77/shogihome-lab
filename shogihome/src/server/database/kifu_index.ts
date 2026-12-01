@@ -2,6 +2,7 @@ import { DatabaseSync, type StatementSync } from "node:sqlite";
 import path from "node:path";
 import fs from "node:fs";
 import type { KifuSearchResult } from "@/common/file/record";
+import type { KifuOutcome } from "@/common/kifu/outcome";
 import { readKifuSearchQuery, validateKifuSearchPagination } from "@/common/file/kifu_search";
 import {
   KIFU_STATISTICS_PLAYER_LIMIT,
@@ -18,6 +19,7 @@ let db: DatabaseSync | null = null;
 let insertKifuFileStmt: StatementSync | null = null;
 let updateKifuFileStmt: StatementSync | null = null;
 let updateKifuStrategyStmt: StatementSync | null = null;
+let updateKifuOutcomeStmt: StatementSync | null = null;
 let deleteKifuFileStmt: StatementSync | null = null;
 let getKifuFileIdStmt: StatementSync | null = null;
 let getKifuFileByPathStmt: StatementSync | null = null;
@@ -65,6 +67,7 @@ export function initDatabase(dataDir: string) {
         strategy_classifier_version TEXT,
         strategy_index_version INTEGER NOT NULL DEFAULT 0,
         position_index_version INTEGER NOT NULL DEFAULT 0,
+        outcome TEXT CHECK (outcome IN ('blackWin', 'whiteWin', 'draw', 'none')),
         indexed_at INTEGER NOT NULL
       )
     `);
@@ -110,22 +113,24 @@ export function initDatabase(dataDir: string) {
       INSERT INTO kifu_files (
         file_path, mtime, size, black_name, white_name, start_date, event,
         strategy, strategy_raw, strategy_source, strategy_score, strategy_classifier_version,
-        strategy_index_version, position_index_version, indexed_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        strategy_index_version, position_index_version, outcome, indexed_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     updateKifuFileStmt = db.prepare(`
       UPDATE kifu_files SET
         mtime = ?, size = ?, black_name = ?, white_name = ?, start_date = ?, event = ?,
         strategy = ?, strategy_raw = ?, strategy_source = ?, strategy_score = ?,
-        strategy_classifier_version = ?, strategy_index_version = ?, position_index_version = ?, indexed_at = ?
+        strategy_classifier_version = ?, strategy_index_version = ?, position_index_version = ?,
+        outcome = ?, indexed_at = ?
       WHERE id = ?
     `);
     updateKifuStrategyStmt = db.prepare(`
       UPDATE kifu_files SET
         strategy = ?, strategy_raw = ?, strategy_source = ?, strategy_score = ?,
-        strategy_classifier_version = ?, strategy_index_version = ?, indexed_at = ?
+        strategy_classifier_version = ?, strategy_index_version = ?, outcome = ?, indexed_at = ?
       WHERE file_path = ?
     `);
+    updateKifuOutcomeStmt = db.prepare("UPDATE kifu_files SET outcome = ? WHERE file_path = ?");
     deleteKifuFileStmt = db.prepare("DELETE FROM kifu_files WHERE file_path = ?");
     getKifuFileIdStmt = db.prepare("SELECT id FROM kifu_files WHERE file_path = ?");
     getKifuFileByPathStmt = db.prepare("SELECT * FROM kifu_files WHERE file_path = ?");
@@ -158,6 +163,7 @@ export function initDatabase(dataDir: string) {
     insertKifuFileStmt = null;
     updateKifuFileStmt = null;
     updateKifuStrategyStmt = null;
+    updateKifuOutcomeStmt = null;
     deleteKifuFileStmt = null;
     getKifuFileIdStmt = null;
     getKifuFileByPathStmt = null;
@@ -177,6 +183,7 @@ export function closeDatabase() {
   insertKifuFileStmt = null;
   updateKifuFileStmt = null;
   updateKifuStrategyStmt = null;
+  updateKifuOutcomeStmt = null;
   deleteKifuFileStmt = null;
   getKifuFileIdStmt = null;
   getKifuFileByPathStmt = null;
@@ -209,6 +216,7 @@ export interface KifuFileMetadata {
   strategy_classifier_version?: string;
   strategy_index_version?: number;
   position_index_version?: number;
+  outcome?: KifuOutcome | null;
   indexed_at: number;
 }
 
@@ -251,7 +259,7 @@ function getKifuPositionIds(kifuId: number): number[] {
     .filter((positionId) => Number.isSafeInteger(positionId));
 }
 
-const KIFU_INDEX_SCHEMA_VERSION = 2;
+const KIFU_INDEX_SCHEMA_VERSION = 3;
 
 function migrateKifuIndexSchema() {
   if (!db) return;
@@ -270,6 +278,7 @@ function migrateKifuIndexSchema() {
     ["strategy_classifier_version", "TEXT"],
     ["strategy_index_version", "INTEGER NOT NULL DEFAULT 0"],
     ["position_index_version", "INTEGER NOT NULL DEFAULT 0"],
+    ["outcome", "TEXT CHECK (outcome IN ('blackWin', 'whiteWin', 'draw', 'none'))"],
   ] as const;
   for (const [name, type] of additions) {
     if (!columnNames.has(name)) {
@@ -336,6 +345,7 @@ export function upsertKifuFile(
         metadata.strategy_classifier_version ?? null,
         metadata.strategy_index_version ?? 0,
         metadata.position_index_version ?? 0,
+        metadata.outcome ?? null,
         now,
         kifuId,
       );
@@ -355,6 +365,7 @@ export function upsertKifuFile(
         metadata.strategy_classifier_version ?? null,
         metadata.strategy_index_version ?? 0,
         metadata.position_index_version ?? 0,
+        metadata.outcome ?? null,
         now,
       );
       kifuId = Number(result?.lastInsertRowid);
@@ -390,9 +401,15 @@ export function upsertKifuFile(
   }
 }
 
-export function updateKifuFileStrategy(metadata: Omit<KifuFileMetadata, "indexed_at">) {
-  if (!db || metadata.strategy_index_version === undefined) return;
-  try {
+export function backfillKifuFileMetadata(
+  metadata: Omit<KifuFileMetadata, "indexed_at">,
+  existing: KifuFileMetadata,
+) {
+  const outcome = existing.outcome ?? metadata.outcome ?? null;
+  if (
+    metadata.strategy_index_version !== undefined &&
+    metadata.strategy_index_version !== existing.strategy_index_version
+  ) {
     updateKifuStrategyStmt?.run(
       metadata.strategy ?? null,
       metadata.strategy_raw ?? null,
@@ -400,12 +417,13 @@ export function updateKifuFileStrategy(metadata: Omit<KifuFileMetadata, "indexed
       metadata.strategy_score ?? null,
       metadata.strategy_classifier_version ?? null,
       metadata.strategy_index_version,
+      outcome,
       Date.now(),
       metadata.file_path,
     );
-  } catch (e) {
-    console.error("Failed to update kifu strategy:", e);
-    throw e;
+  } else if (existing.outcome == null && outcome !== null) {
+    // An outcome-only backfill must not change search result ordering.
+    updateKifuOutcomeStmt?.run(outcome, metadata.file_path);
   }
 }
 
@@ -533,7 +551,7 @@ export function searchKifu(params: KifuSearchParams) {
   const searchSql = buildKifuSearchSql(params);
 
   const query = `SELECT f.id, f.file_path, f.mtime, f.size, f.black_name, f.white_name, f.start_date,
-    f.event, f.strategy, f.strategy_raw, f.strategy_source, f.indexed_at${
+    f.event, f.strategy, f.strategy_raw, f.strategy_source, f.outcome, f.indexed_at${
       searchSql.isPositionSearch
         ? ", kp.ply as matched_ply, p.sfen as matched_sfen, kp.next_move, kp.is_variation as matched_is_variation"
         : ""
@@ -586,11 +604,17 @@ export function getKifuSearchStatistics(params: KifuSearchParams): KifuSearchSta
       `WITH matched AS ${materialization} (
         SELECT CASE WHEN f.strategy IS NOT NULL THEN f.strategy
           WHEN f.strategy_raw IS NOT NULL THEN 'raw-only' ELSE 'unclassified' END AS strategy,
-          f.black_name, f.white_name${search.isPositionSearch ? ", kp.next_move" : ""}
+          f.black_name, f.white_name, f.outcome${search.isPositionSearch ? ", kp.next_move" : ""}
         ${search.from}${search.where}
       ),
       strategy_counts AS (
-        SELECT strategy, COUNT(*) AS count FROM matched GROUP BY strategy
+        SELECT strategy, COUNT(*) AS count,
+          COUNT(*) FILTER (WHERE outcome = 'blackWin') AS blackWin,
+          COUNT(*) FILTER (WHERE outcome = 'whiteWin') AS whiteWin,
+          COUNT(*) FILTER (WHERE outcome = 'draw') AS draw,
+          COUNT(*) FILTER (WHERE outcome = 'none') AS none,
+          COUNT(*) FILTER (WHERE outcome IS NULL) AS unindexed
+        FROM matched GROUP BY strategy
       ),
       appearances AS (
         SELECT black_name AS raw_name, COUNT(*) AS black, 0 AS white FROM matched GROUP BY black_name
@@ -605,11 +629,17 @@ export function getKifuSearchStatistics(params: KifuSearchParams): KifuSearchSta
       SELECT
         (SELECT json_group_array(json_object('strategy', strategy, 'count', count)
           ORDER BY count DESC, strategy ASC) FROM strategy_counts) AS strategies,
+        (SELECT json_object('blackWin', COALESCE(SUM(blackWin), 0),
+                            'whiteWin', COALESCE(SUM(whiteWin), 0),
+                            'draw', COALESCE(SUM(draw), 0),
+                            'none', COALESCE(SUM(none), 0),
+                            'unindexed', COALESCE(SUM(unindexed), 0)) FROM strategy_counts) AS outcomes,
         (SELECT json_group_array(json_object('name', name, 'black', black, 'white', white, 'total', total)
           ORDER BY total DESC, name COLLATE BINARY ASC) FROM top_players) AS players${nextMoveCounts}`,
     )
     .get(...search.args, KIFU_STATISTICS_PLAYER_LIMIT) as {
     strategies: string;
+    outcomes: string;
     players: string;
     nextMoves?: string;
   };
@@ -631,6 +661,7 @@ export function getKifuSearchStatistics(params: KifuSearchParams): KifuSearchSta
     strategies,
     players,
     otherPlayers,
+    outcomes: JSON.parse(rows.outcomes) as NonNullable<KifuSearchStatistics["outcomes"]>,
     ...(rows.nextMoves !== undefined
       ? { nextMoves: JSON.parse(rows.nextMoves) as NonNullable<KifuSearchStatistics["nextMoves"]> }
       : {}),

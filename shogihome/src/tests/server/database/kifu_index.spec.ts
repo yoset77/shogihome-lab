@@ -10,7 +10,7 @@ import {
   getKifuSearchStatistics,
   getKifuSearchFilePaths,
   getKifuCount,
-  updateKifuFileStrategy,
+  backfillKifuFileMetadata,
   KifuFileMetadata,
 } from "@/server/database/kifu_index";
 import fs from "node:fs";
@@ -188,7 +188,7 @@ describe("server/database/kifu_index", () => {
         strategy_classifier_version: null,
         strategy_index_version: 0,
       });
-      expect(migratedDb.prepare("PRAGMA user_version").get()).toEqual({ user_version: 2 });
+      expect(migratedDb.prepare("PRAGMA user_version").get()).toEqual({ user_version: 3 });
     } finally {
       migratedDb.close();
     }
@@ -198,7 +198,7 @@ describe("server/database/kifu_index", () => {
     closeDatabase();
     fs.rmSync(path.join(testDataDir, "kifu_index.db"), { force: true });
     const futureDb = new DatabaseSync(path.join(testDataDir, "kifu_index.db"));
-    futureDb.exec("PRAGMA user_version = 3");
+    futureDb.exec("PRAGMA user_version = 4");
     futureDb.close();
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
 
@@ -219,13 +219,16 @@ describe("server/database/kifu_index", () => {
   it("updates only strategy fields during a backfill", () => {
     const metadata = makeMetadata("backfill.kif");
     upsertKifuFile(metadata, [{ sfen_hash: 100n, sfen: "pos1", ply: 0 }]);
-    updateKifuFileStrategy({
-      ...metadata,
-      strategy: "角換わり",
-      strategy_source: "rule",
-      strategy_classifier_version: "rules-v2",
-      strategy_index_version: 1,
-    });
+    backfillKifuFileMetadata(
+      {
+        ...metadata,
+        strategy: "角換わり",
+        strategy_source: "rule",
+        strategy_classifier_version: "rules-v2",
+        strategy_index_version: 1,
+      },
+      getKifuFileByPath("backfill.kif")!,
+    );
 
     expect(searchKifu({ strategy: "角換わり" })).toHaveLength(1);
     expect(searchKifu({ sfenHash: 100n, sfen: "pos1" })).toHaveLength(1);
@@ -591,6 +594,43 @@ describe("server/database/kifu_index", () => {
     });
   });
 
+  it("aggregates outcomes for all matching files, including those not indexed yet", () => {
+    const position = { sfen_hash: 100n, sfen: "shared", ply: 5 };
+    for (const outcome of ["blackWin", "whiteWin", "draw", "none", null] as const) {
+      const file = makeMetadata(`matching-${outcome}.kif`);
+      upsertKifuFile({ ...file, outcome }, [position, { ...position, ply: 8 }]);
+    }
+    upsertKifuFile({ ...makeMetadata("excluded.kif"), outcome: "whiteWin" }, [
+      { ...position, sfen: "other" },
+    ]);
+
+    for (const query of [{ sfenHash: 100n, sfen: "shared" }, { keyword: "matching" }]) {
+      expect(searchKifu(query).map((file) => file.outcome)).toEqual([
+        null,
+        "none",
+        "draw",
+        "whiteWin",
+        "blackWin",
+      ]);
+      const statistics = getKifuSearchStatistics({ ...query, limit: 1, offset: 2 });
+      expect(statistics.total).toBe(5);
+      expect(statistics.outcomes).toEqual({
+        blackWin: 1,
+        whiteWin: 1,
+        draw: 1,
+        none: 1,
+        unindexed: 1,
+      });
+    }
+    expect(getKifuSearchStatistics({ keyword: "missing" }).outcomes).toEqual({
+      blackWin: 0,
+      whiteWin: 0,
+      draw: 0,
+      none: 0,
+      unindexed: 0,
+    });
+  });
+
   it("propagates a statistics query error without leaving a transaction open", () => {
     const statisticsError = new Error("statistics query failed");
     const prepare = vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementationOnce(() => {
@@ -619,6 +659,7 @@ describe("server/database/kifu_index", () => {
     const legacy = new DatabaseSync(path.join(testDataDir, "kifu_index.db"));
     legacy.exec(`
       ALTER TABLE kifu_files DROP COLUMN position_index_version;
+      ALTER TABLE kifu_files DROP COLUMN outcome;
       ALTER TABLE kifu_positions DROP COLUMN next_move;
       ALTER TABLE kifu_positions DROP COLUMN is_variation;
       PRAGMA user_version = 1;
@@ -640,7 +681,7 @@ describe("server/database/kifu_index", () => {
     ).toBe("");
   });
 
-  it("reopens a version two index without rebuilding it or sweeping legacy orphans", () => {
+  it("migrates version two without rebuilding the index or sweeping legacy orphans", () => {
     upsertKifuFile(
       { ...makeMetadata("kept.kif"), strategy_index_version: 1, position_index_version: 1 },
       [{ sfen_hash: 100n, sfen: "linked", ply: 2, next_move: "☗７六歩" }],
@@ -650,16 +691,18 @@ describe("server/database/kifu_index", () => {
     const legacy = new DatabaseSync(path.join(testDataDir, "kifu_index.db"));
     try {
       legacy.exec(`
+        ALTER TABLE kifu_files DROP COLUMN outcome;
         INSERT INTO positions (sfen_hash, sfen) VALUES (999, 'orphan');
         PRAGMA user_version = 2;
       `);
       initDatabase(testDataDir);
-      expect(legacy.prepare("PRAGMA user_version").get()).toEqual({ user_version: 2 });
+      expect(legacy.prepare("PRAGMA user_version").get()).toEqual({ user_version: 3 });
     } finally {
       legacy.close();
     }
     expect(getPositionCount()).toBe(2);
     expect(getKifuFileByPath("kept.kif")).toEqual(before);
+    expect(searchKifu({ keyword: "kept" })[0]?.outcome).toBeNull();
     expect(searchKifu({ sfenHash: 100n, sfen: "linked" })[0]?.next_move).toBe("☗７六歩");
 
     const orphanQuery = { sfenHash: 999n, sfen: "orphan" };

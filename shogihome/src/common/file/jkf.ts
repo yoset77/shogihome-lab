@@ -58,11 +58,18 @@ function validateTraversal(value: unknown): JKF {
   return value as JKF;
 }
 
-export function importJKFSafely(text: string): ShogiRecord | Error {
+export function importJKFSafely(
+  text: string,
+  options?: { mainlineOnly?: boolean },
+): ShogiRecord | Error {
   try {
     if (text.length > MAX_JKF_BYTES || new TextEncoder().encode(text).byteLength > MAX_JKF_BYTES)
       return new Error(t.jkfImportLimit);
-    return importJKF(validateTraversal(JSON.parse(text)));
+    const jkf = validateTraversal(JSON.parse(text));
+    if (options?.mainlineOnly) {
+      for (const move of jkf.moves) delete move.forks;
+    }
+    return importJKF(jkf);
   } catch (error) {
     return error instanceof SyntaxError
       ? new Error(t.invalidJKFStructure)

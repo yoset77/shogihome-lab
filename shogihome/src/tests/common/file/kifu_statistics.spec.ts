@@ -22,6 +22,8 @@ const validNextMoves = {
   ],
 };
 
+const outcomes = { blackWin: 0, whiteWin: 0, draw: 0, none: 0, unindexed: 1 };
+
 describe("decodeKifuSearchStatistics", () => {
   it("accepts consistent aggregates and empty results", () => {
     expect(decodeKifuSearchStatistics(valid)).toEqual(valid);
@@ -56,6 +58,9 @@ describe("decodeKifuSearchStatistics", () => {
       decodeKifuSearchStatistics({ ...valid, nextMoves: [{ move: "☗２五歩", count: 1 }] }),
     ).not.toBeNull();
   });
+  it("accepts outcome aggregates with a separate count of records not yet indexed", () => {
+    expect(decodeKifuSearchStatistics({ ...valid, outcomes })).toEqual({ ...valid, outcomes });
+  });
   it.each([
     null,
     [],
@@ -72,6 +77,9 @@ describe("decodeKifuSearchStatistics", () => {
     { ...valid, otherPlayers: { black: -1, white: 1, total: 0 } },
     { ...valid, otherPlayers: { black: 0, white: 0, total: 1 } },
     { ...valid, otherPlayers: { black: 1, white: 0, total: 1 } },
+    { ...valid, outcomes: { ...outcomes, unindexed: undefined } },
+    { ...valid, outcomes: { ...outcomes, none: -1 } },
+    { ...valid, outcomes: { ...outcomes, blackWin: 1 } },
     {
       ...valid,
       total: 51,

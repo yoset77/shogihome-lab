@@ -24,11 +24,12 @@ vi.mock("@/server/kifu_index/engine", async (importOriginal) => {
   return {
     ...actual,
     buildKifuPositions: vi.fn(actual.buildKifuPositions),
-    parseKifuFile: vi.fn(async (kifuDir: string, relPath: string) => {
+    parseKifuFile: vi.fn(async (...args: Parameters<typeof actual.parseKifuFile>) => {
+      const [, relPath] = args;
       if (engineGate.path === relPath && engineGate.promise) {
         await engineGate.promise;
       }
-      return actual.parseKifuFile(kifuDir, relPath);
+      return actual.parseKifuFile(...args);
     }),
   };
 });
@@ -88,13 +89,15 @@ describe("server/kifu_index/sync", () => {
     await new Promise((resolve) => setTimeout(resolve, 600)); // Wait for debounce
     expect(getKifuCount()).toBe(1);
     expect(getKifuFileByPath(kifPath)?.black_name).toBe("A");
+    expect(getKifuFileByPath(kifPath)?.outcome).toBe("none");
 
     // Change event
-    fs.writeFileSync(fullPath, "先手：C\n後手：D\n手数----指手----\n1 ７六歩(77)\n");
+    fs.writeFileSync(fullPath, "先手：C\n後手：D\n手数----指手----\n1 ７六歩(77)\n2 投了\n");
     onKifuFileEvent("change", tempDir, kifPath);
     await new Promise((resolve) => setTimeout(resolve, 600)); // Wait for debounce
     expect(getKifuCount()).toBe(1);
     expect(getKifuFileByPath(kifPath)?.black_name).toBe("C");
+    expect(getKifuFileByPath(kifPath)?.outcome).toBe("blackWin");
 
     // Unlink event
     onKifuFileEvent("unlink", tempDir, kifPath);
@@ -310,6 +313,40 @@ describe("server/kifu_index/sync", () => {
     expect(after?.indexed_at).toBeGreaterThanOrEqual(before!.indexed_at);
   });
 
+  it("backfills missing outcomes without rebuilding positions or changing the sort timestamp", async () => {
+    for (const [name, ending] of [
+      ["decisive.kifu", "2 投了\n"],
+      ["unfinished.kifu", ""],
+    ]) {
+      fs.writeFileSync(
+        path.join(tempDir, name),
+        `戦型：矢倉\n手数----指手----\n1 ７六歩(77)\n${ending}`,
+      );
+    }
+    await syncKifuDirectory(tempDir);
+    const indexedAt = getKifuFileByPath("decisive.kifu")!.indexed_at;
+    const testDb = new DatabaseSync(path.join(dbDir, "kifu_index.db"));
+    try {
+      testDb.exec("UPDATE kifu_files SET strategy = '角換わり', outcome = NULL");
+    } finally {
+      testDb.close();
+    }
+
+    vi.mocked(buildKifuPositions).mockClear();
+    await syncKifuDirectory(tempDir);
+    expect(buildKifuPositions).not.toHaveBeenCalled();
+    expect(getKifuFileByPath("decisive.kifu")).toMatchObject({
+      strategy: "角換わり",
+      indexed_at: indexedAt,
+      outcome: "blackWin",
+    });
+    expect(getKifuFileByPath("unfinished.kifu")?.outcome).toBe("none");
+
+    vi.mocked(parseKifuFile).mockClear();
+    await syncKifuDirectory(tempDir);
+    expect(parseKifuFile).not.toHaveBeenCalled();
+  });
+
   it("rebuilds positions if a file changes between the scan and strategy backfill", async () => {
     const name = "changed.kifu";
     const fullPath = path.join(tempDir, name);
@@ -324,9 +361,9 @@ describe("server/kifu_index/sync", () => {
     const original = await vi.importActual<typeof import("@/server/kifu_index/engine")>(
       "@/server/kifu_index/engine",
     );
-    vi.mocked(parseKifuFile).mockImplementationOnce((dir, relPath) => {
+    vi.mocked(parseKifuFile).mockImplementationOnce((dir, relPath, existing) => {
       fs.writeFileSync(fullPath, "先手：New\n戦型：矢倉\n手数----指手----\n1 ２六歩(27)\n");
-      return original.parseKifuFile(dir, relPath);
+      return original.parseKifuFile(dir, relPath, existing);
     });
     await syncKifuDirectory(tempDir);
     expect(getKifuFileByPath(name)?.black_name).toBe("New");

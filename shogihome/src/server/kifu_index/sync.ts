@@ -10,7 +10,7 @@ import {
   getKifuFileByPath,
   getAllKifuFilePaths,
   upsertKifuFile,
-  updateKifuFileStrategy,
+  backfillKifuFileMetadata,
   deleteKifuFile,
   getKifuCount,
   KIFU_POSITION_INDEX_VERSION,
@@ -87,7 +87,8 @@ export async function syncKifuDirectory(kifuDir: string) {
         existing.mtime !== file.stat.mtimeMs ||
         existing.size !== file.stat.size ||
         existing.strategy_index_version !== STRATEGY_INDEX_VERSION ||
-        existing.position_index_version !== KIFU_POSITION_INDEX_VERSION
+        existing.position_index_version !== KIFU_POSITION_INDEX_VERSION ||
+        existing.outcome == null
       ) {
         filesToIndex.push(relPath);
       }
@@ -111,16 +112,16 @@ export async function syncKifuDirectory(kifuDir: string) {
 
       const relPath = filesToIndex[i];
       try {
-        const result = await parseKifuFile(kifuDir, relPath);
+        const existing = getKifuFileByPath(relPath);
+        const result = await parseKifuFile(kifuDir, relPath, existing);
         if (result) {
-          const existing = getKifuFileByPath(relPath);
           if (
             existing &&
             existing.mtime === result.metadata.mtime &&
             existing.size === result.metadata.size &&
             existing.position_index_version === KIFU_POSITION_INDEX_VERSION
           ) {
-            updateKifuFileStrategy(result.metadata);
+            backfillKifuFileMetadata(result.metadata, existing);
           } else {
             upsertKifuFile(result.metadata, buildKifuPositions(result.first));
           }

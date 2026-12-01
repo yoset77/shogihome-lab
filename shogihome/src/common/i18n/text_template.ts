@@ -737,6 +737,12 @@ export type Texts = {
   kifuStatisticsCount: string;
   kifuStatisticsRatio: string;
   kifuStatisticsTotal: string;
+  kifuOutcome: string;
+  kifuOutcomeDraw: string;
+  kifuOutcomeNone: string;
+  kifuOutcomeWinner: string;
+  kifuOutcomeLoser: string;
+  kifuOutcomeUnindexed: (n: number) => string;
   kifuStatisticsRawStrategy: string;
   kifuStatisticsMissingPlayer: string;
   kifuStatisticsFileNote: string;
