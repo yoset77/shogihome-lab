@@ -758,6 +758,7 @@ export const zh_tw: Texts = {
     "未找到定跡檔案。請檢查 KIFU_DIR 是否正確配置，且包含支援的副檔名（.db, .bin, .sbk）。",
   list: "列表",
   searchByPosition: "以局面搜尋",
+  resetSearchConditions: "重設條件",
   showKifuStatistics: "統計",
   kifuStatisticsTitle: "搜尋結果統計",
   kifuStatisticsConditions: "搜尋條件",

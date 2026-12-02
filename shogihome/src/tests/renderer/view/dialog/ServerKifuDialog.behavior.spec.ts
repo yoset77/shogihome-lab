@@ -7,6 +7,7 @@ import { useServerKifuStore } from "@/renderer/store/serverKifu";
 import ServerKifuDialog from "@/renderer/view/dialog/ServerKifuDialog.vue";
 import BoardView from "@/renderer/view/primitive/BoardView.vue";
 import ComboBox from "@/renderer/view/primitive/ComboBox.vue";
+import ToggleButton from "@/renderer/view/primitive/ToggleButton.vue";
 
 const { searchServerKifu, countServerKifu } = vi.hoisted(() => ({
   searchServerKifu: vi.fn(async () => []),
@@ -36,10 +37,11 @@ vi.mock("@/renderer/store/busy", () => ({
   useBusyState: () => ({ retain: vi.fn(), release: vi.fn() }),
 }));
 
-const mountDialog = () =>
+const mountDialog = ({ stubComboBox = true } = {}) =>
   shallowMount(ServerKifuDialog, {
     global: {
       stubs: {
+        ComboBox: stubComboBox,
         DialogFrame: {
           setup: () => ({ dialog: ref<HTMLDialogElement>() }),
           template: '<dialog ref="dialog"><slot /></dialog>',
@@ -87,6 +89,8 @@ describe("ServerKifuDialog search result behavior", () => {
     closeModalDialog.mockReset();
     openRecord.mockReset();
     showBatchAnalysisDialog.mockReset();
+    searchServerKifu.mockClear();
+    countServerKifu.mockClear();
   });
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -94,11 +98,17 @@ describe("ServerKifuDialog search result behavior", () => {
     state.searchResults.value = [];
     state.searchResultCount.value = 0;
     state.lastExecutedSearch.value = undefined;
+    state.keyword.value = "";
     state.player1.value = "";
     state.player2.value = "";
     state.isStrictTurn.value = false;
+    state.searchByPosition.value = true;
+    state.searchYear.value = "";
+    state.searchMonth.value = "";
     state.searchStrategy.value = "";
     state.searchOutcome.value = "";
+    state.keywordHistory.value = [];
+    state.playerHistory.value = [];
     state.searchRecord.value.clear(new Position());
   });
 
@@ -318,6 +328,64 @@ describe("ServerKifuDialog search result behavior", () => {
     expect([state.player1.value, state.player2.value]).toEqual(["White", "Black"]);
     wrapper.unmount();
   });
+
+  it.each([true, false])(
+    "resets the search filters without running a search (position search enabled: %s)",
+    async (searchByPosition) => {
+      const state = useServerKifuStore();
+      state.activeTab.value = "search";
+      state.searchByPosition.value = searchByPosition;
+      state.keyword.value = "Title";
+      state.player1.value = "Black";
+      state.player2.value = "White";
+      state.isStrictTurn.value = true;
+      state.searchYear.value = "1999";
+      state.searchMonth.value = "1";
+      state.searchStrategy.value = "矢倉";
+      state.searchOutcome.value = "whiteWin";
+      state.addHistory("Earlier keyword", "Earlier player", "");
+      const position = new Position();
+      position.setColor(Color.WHITE);
+      const sfen = position.sfen;
+      const searchRecord = state.searchRecord.value;
+      searchRecord.clear(position);
+      const lastExecutedSearch = state.lastExecutedSearch.value;
+      const searchResults = state.searchResults.value;
+      const wrapper = mountDialog({ stubComboBox: false });
+      const form = wrapper.get(".search-inputs");
+      const resetButton = form.get(".reset-search-conditions-btn");
+      expect(resetButton.text()).toBe(t.resetSearchConditions);
+      expect(resetButton.element.previousElementSibling).toBe(
+        form.getComponent(ToggleButton).element,
+      );
+
+      await resetButton.trigger("click");
+      await flushPromises();
+
+      expect([state.keyword.value, state.player1.value, state.player2.value]).toEqual(["", "", ""]);
+      expect(state.isStrictTurn.value).toBe(false);
+      const selects = form.findAll("select");
+      expect(selects.map((select) => select.element.value)).toEqual(["", "", "", ""]);
+      expect(state.searchByPosition.value).toBe(searchByPosition);
+      expect(state.searchRecord.value).toBe(searchRecord);
+      expect(state.searchRecord.value.position.sfen).toBe(sfen);
+      expect(state.keywordHistory.value).toEqual(["Earlier keyword"]);
+      expect(state.playerHistory.value).toEqual(["Earlier player"]);
+      expect(state.lastExecutedSearch.value).toBe(lastExecutedSearch);
+      expect(state.searchResults.value).toBe(searchResults);
+      expect(state.searchResultCount.value).toBe(4);
+      expect(state.activeTab.value).toBe("search");
+      expect(searchServerKifu).not.toHaveBeenCalled();
+      expect(countServerKifu).not.toHaveBeenCalled();
+
+      // Reopening free-text entry must not bring back the previous date.
+      const [year, month] = selects;
+      await year.setValue("__FREE_TEXT__");
+      await month.setValue("__FREE_TEXT__");
+      expect([state.searchYear.value, state.searchMonth.value]).toEqual(["", ""]);
+      wrapper.unmount();
+    },
+  );
 
   it("binds strategy selection to a closed set and labels inferred results", async () => {
     const state = useServerKifuStore();

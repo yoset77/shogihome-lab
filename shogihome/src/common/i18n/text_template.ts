@@ -729,6 +729,7 @@ export type Texts = {
   noBookFoundCheckKifuDir: string;
   list: string;
   searchByPosition: string;
+  resetSearchConditions: string;
   showKifuStatistics: string;
   kifuStatisticsTitle: string;
   kifuStatisticsConditions: string;
