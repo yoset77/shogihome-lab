@@ -773,6 +773,7 @@ export const ja: Texts = {
     "定跡ファイルが見つかりませんでした。KIFU_DIR が設定されているか、対象の拡張子（.db, .bin, .sbk）が含まれているか確認してください。",
   list: "一覧",
   searchByPosition: "局面で検索",
+  resetSearchConditions: "条件初期化",
   showKifuStatistics: "統計",
   kifuStatisticsTitle: "検索結果の統計",
   kifuStatisticsConditions: "検索条件",

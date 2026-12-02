@@ -161,35 +161,39 @@ export function getServerKifuBoardControlScale(boardSize: number, isMobile: bool
             <datalist id="server-kifu-player-history">
               <option v-for="item in playerHistory" :key="item" :value="item" />
             </datalist>
-            <div class="search-row row align-center">
+            <div class="search-row compact-search-row row align-center">
               <div class="label">{{ t.searchByPosition }}</div>
               <ToggleButton v-model:value="searchByPosition" />
+              <button
+                type="button"
+                class="thin reset-search-conditions-btn"
+                @click="resetSearchConditions"
+              >
+                {{ t.resetSearchConditions }}
+              </button>
             </div>
-            <div class="search-row row align-center">
+            <div class="search-row compact-search-row row align-center">
               <div class="label">{{ t.keyword }}</div>
               <input
                 v-model.trim="keyword"
-                class="flex-1"
                 :placeholder="t.keyword"
                 list="server-kifu-keyword-history"
                 @keypress.enter="search"
               />
             </div>
-            <div class="search-row row align-center">
+            <div class="search-row compact-search-row row align-center">
               <div class="label">{{ isStrictTurn ? t.senteOrShitate : t.player1 }}</div>
               <input
                 v-model.trim="player1"
-                class="flex-1"
                 :placeholder="isStrictTurn ? t.senteOrShitate : t.player1"
                 list="server-kifu-player-history"
                 @keypress.enter="search"
               />
             </div>
-            <div class="search-row row align-center">
+            <div class="search-row compact-search-row row align-center">
               <div class="label">{{ isStrictTurn ? t.goteOrUwate : t.player2 }}</div>
               <input
                 v-model.trim="player2"
-                class="flex-1"
                 :placeholder="isStrictTurn ? t.goteOrUwate : t.player2"
                 list="server-kifu-player-history"
                 @keypress.enter="search"
@@ -202,7 +206,7 @@ export function getServerKifuBoardControlScale(boardSize: number, isMobile: bool
                 {{ t.swapSenteGote }}
               </button>
             </div>
-            <div class="search-row row align-center">
+            <div :key="dateInputResetKey" class="search-row row align-center">
               <div class="label">{{ t.startDateTime }}</div>
               <ComboBox v-model="searchYear" :options="yearOptions" free-text-label="Year" />
               <div class="separator">/</div>
@@ -429,9 +433,11 @@ const {
   keywordHistory,
   playerHistory,
   triggerSearchRecord,
+  resetSearchFilters,
   addHistory,
 } = useServerKifuStore();
 const isSearchTab = computed(() => activeTab.value === "search");
+const dateInputResetKey = ref(0);
 const appSettings = useAppSettings();
 const analyzeSearchResults = () => {
   if (lastExecutedSearch.value)
@@ -542,6 +548,12 @@ function swapTurn() {
 
 function swapPlayers() {
   [player1.value, player2.value] = [player2.value, player1.value];
+}
+
+function resetSearchConditions() {
+  resetSearchFilters();
+  // The date inputs retain free text separately from the selected values.
+  dateInputResetKey.value++;
 }
 
 function toggleFlip() {
@@ -830,6 +842,13 @@ onUnmounted(() => {
 .search-row {
   gap: 10px;
 }
+.compact-search-row {
+  max-width: 350px;
+}
+.search-row > input {
+  flex: 1;
+  min-width: 0;
+}
 .search-row .label {
   width: 100px;
   text-align: left;
@@ -845,10 +864,14 @@ onUnmounted(() => {
 .outcome-filter :deep(select) {
   max-width: calc(100% - 4px);
 }
-.swap-players-btn {
+.swap-players-btn,
+.reset-search-conditions-btn {
   padding-right: 10px;
   padding-left: 10px;
   white-space: nowrap;
+}
+.reset-search-conditions-btn {
+  margin-inline-start: auto;
 }
 .main-buttons {
   gap: 20px;
@@ -1040,6 +1063,9 @@ onUnmounted(() => {
   .search-row {
     flex-wrap: wrap;
     row-gap: 4px;
+  }
+  .compact-search-row {
+    max-width: none;
   }
   .search-row.outcome-filter {
     flex-wrap: nowrap;

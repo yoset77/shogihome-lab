@@ -78,6 +78,17 @@ function triggerSearchRecord() {
   triggerRef(searchRecord);
 }
 
+function resetSearchFilters() {
+  keyword.value = "";
+  player1.value = "";
+  player2.value = "";
+  isStrictTurn.value = false;
+  searchYear.value = "";
+  searchMonth.value = "";
+  searchStrategy.value = "";
+  searchOutcome.value = "";
+}
+
 function updateHistoryList(list: string[], newValue: string) {
   const index = list.indexOf(newValue);
   if (index >= 0) {
@@ -123,6 +134,7 @@ export function useServerKifuStore() {
     keywordHistory,
     playerHistory,
     triggerSearchRecord,
+    resetSearchFilters,
     addHistory,
   };
 }

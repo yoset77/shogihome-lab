@@ -774,6 +774,7 @@ export const vi: Texts = {
     "Không tìm thấy tệp định thức. Vui lòng kiểm tra cấu hình KIFU_DIR và đảm bảo có các định dạng hỗ trợ (.db, .bin, .sbk).",
   list: "Danh sách",
   searchByPosition: "Tìm theo cục diện",
+  resetSearchConditions: "Đặt lại bộ lọc",
   showKifuStatistics: "Thống kê",
   kifuStatisticsTitle: "Thống kê kết quả tìm kiếm",
   kifuStatisticsConditions: "Điều kiện tìm kiếm",

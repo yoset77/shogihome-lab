@@ -780,6 +780,7 @@ export const en: Texts = {
     "No book found. Please check if KIFU_DIR is configured correctly and contains supported extensions (.db, .bin, .sbk).",
   list: "List",
   searchByPosition: "Search by Position",
+  resetSearchConditions: "Reset Filters",
   showKifuStatistics: "Statistics",
   kifuStatisticsTitle: "Search Result Statistics",
   kifuStatisticsConditions: "Search Conditions",
