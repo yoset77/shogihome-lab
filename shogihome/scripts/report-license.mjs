@@ -20,6 +20,8 @@ const allowed = new Set([
   "0BSD",
   "BlueOak-1.0.0",
   "Zlib",
+  // @jimp/jpeg-js ports libjpeg code under the permissive IJG terms.
+  "IJG",
 ]);
 for (const [key, { licenses }] of packages) {
   // Require every component of an SPDX expression or legacy license list to be allowed.

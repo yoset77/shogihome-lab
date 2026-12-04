@@ -73,7 +73,7 @@ pub fn spawn_sync(command: std::process::Command) -> io::Result<SyncChild> {
         use windows::Win32::System::Threading::CREATE_NO_WINDOW;
         // JobObject suspends creation, assigns the job, then resumes the child.
         CommandWrap::from(command)
-            .wrap(CreationFlags(CREATE_NO_WINDOW))
+            .wrap(CreationFlags(CREATE_NO_WINDOW.0))
             .wrap(JobObject)
             .spawn()?
     };
@@ -241,7 +241,7 @@ pub fn spawn_async_engine(path: &Path, cwd: &Path) -> io::Result<AsyncChild> {
         use process_wrap::tokio::{CommandWrap, CreationFlags, JobObject, KillOnDrop};
         use windows::Win32::System::Threading::CREATE_NO_WINDOW;
         CommandWrap::from(command)
-            .wrap(CreationFlags(CREATE_NO_WINDOW))
+            .wrap(CreationFlags(CREATE_NO_WINDOW.0))
             .wrap(KillOnDrop)
             .wrap(JobObject)
             .spawn()?
