@@ -94,6 +94,65 @@ describe("editor DOM", () => {
     return vi.mocked(api.editorSave).mock.calls[0][0][0];
   }
 
+  function engineRows() {
+    return [...document.querySelectorAll<HTMLTableRowElement>("#engineTable tbody tr")];
+  }
+
+  function dragEvent(type: string, dataTransfer: object, clientY = 0) {
+    return Object.assign(new MouseEvent(type, { bubbles: true, cancelable: true, clientY }), { dataTransfer });
+  }
+
+  function beginEngineDrag(row: HTMLTableRowElement) {
+    const dataTransfer = {
+      types: [] as string[],
+      setData(type: string) { this.types.push(type); },
+    };
+    const handle = row.querySelector(".engine-drag-handle")!;
+    handle.dispatchEvent(dragEvent("dragstart", dataTransfer));
+    return { handle, dataTransfer };
+  }
+
+  it("inserts dragged rows before or after the target and saves the resulting order", async () => {
+    await load(["A", "B", "C", "D"].map((name) => ({ id: name, name, path: "engine.exe" })));
+    const [first, , , last] = engineRows();
+    const down = beginEngineDrag(first);
+    vi.spyOn(last, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 100, 500, 40));
+    expect(last.cells[1].dispatchEvent(dragEvent("dragover", down.dataTransfer, 135))).toBe(false);
+    expect(last.dataset.dropPosition).toBe("after");
+    expect(engineRows()[0]).toBe(first);
+    last.cells[1].dispatchEvent(dragEvent("drop", down.dataTransfer, 135));
+
+    const [target, , source] = engineRows();
+    const up = beginEngineDrag(source);
+    vi.spyOn(target, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 100, 500, 40));
+    target.dispatchEvent(dragEvent("dragover", up.dataTransfer, 105));
+    expect(target.dataset.dropPosition).toBe("before");
+    target.dispatchEvent(dragEvent("drop", up.dataTransfer, 105));
+
+    expect(engineRows().map((row) => row.cells[0].textContent)).toEqual(["D", "B", "C", "A"]);
+    expect(document.querySelector(".engine-dragging, [data-drop-position]")).toBeNull();
+    expect(api.editorSave).not.toHaveBeenCalled();
+    $("saveBtn").click();
+    await vi.waitFor(() => expect(api.editorSave).toHaveBeenCalledOnce());
+    expect(vi.mocked(api.editorSave).mock.calls[0][0].map((entry) => entry.id)).toEqual(["D", "B", "C", "A"]);
+  });
+
+  it("clears a cancelled drag and ignores external drops", async () => {
+    await load(["A", "B"].map((name) => ({ id: name, name, path: "engine.exe" })));
+    const [first, second] = engineRows();
+    const { handle, dataTransfer } = beginEngineDrag(second);
+    vi.spyOn(first, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 100, 500, 40));
+    first.dispatchEvent(dragEvent("dragover", dataTransfer, 105));
+    expect(first.dataset.dropPosition).toBe("before");
+    handle.dispatchEvent(dragEvent("dragend", dataTransfer));
+    expect(document.querySelector(".engine-dragging, [data-drop-position]")).toBeNull();
+
+    const files = { types: ["Files"] };
+    expect(first.dispatchEvent(dragEvent("dragover", files, 105))).toBe(false);
+    expect(first.dispatchEvent(dragEvent("drop", files, 105))).toBe(false);
+    expect(engineRows()).toEqual([first, second]);
+  });
+
   it("defaults a newly entered engine without Threads to manual before and after group assignment", async () => {
     await load();
     $("addEngineBtn").click();
