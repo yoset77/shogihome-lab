@@ -39,6 +39,8 @@ import {
 } from "./editor-state";
 import { detectLang, normalizeLang, storeLang, text, type Lang } from "./i18n";
 
+const engineRowDragType = "application/x-shogihome-engine-row";
+
 export function initEditor(): void {
   let lang: Lang = detectLang();
   let engines: EngineEntry[] = [];
@@ -64,6 +66,10 @@ export function initEditor(): void {
     if (!el) throw new Error(`missing element #${id}`);
     return el as T;
   };
+
+  const engineRows = $<HTMLTableElement>("engineTable").tBodies[0];
+  let draggedRow: HTMLTableRowElement | undefined;
+  let markedRow: HTMLTableRowElement | undefined;
 
   function toast(message: string, type: "info" | "success" | "error" = "info", duration = 3000): void {
     const container = $("toastContainer");
@@ -118,15 +124,71 @@ export function initEditor(): void {
     return btn;
   }
 
+  function clearDropMarker(): void {
+    markedRow?.removeAttribute("data-drop-position");
+    markedRow = undefined;
+  }
+
+  function clearEngineDrag(): void {
+    draggedRow?.classList.remove("engine-dragging");
+    draggedRow = undefined;
+    clearDropMarker();
+  }
+
+  function engineDragHandle(row: HTMLTableRowElement): HTMLSpanElement {
+    const handle = document.createElement("span");
+    handle.className = "engine-drag-handle";
+    handle.draggable = true;
+    handle.title = text("editor.dragToReorder", lang);
+    handle.setAttribute("aria-hidden", "true");
+    handle.addEventListener("dragstart", (event) => {
+      if (!event.dataTransfer) return;
+      clearEngineDrag();
+      event.dataTransfer.setData(engineRowDragType, "move");
+      event.dataTransfer.effectAllowed = "move";
+      draggedRow = row;
+      row.classList.add("engine-dragging");
+    });
+    handle.addEventListener("dragend", clearEngineDrag);
+    return handle;
+  }
+
+  function engineDropTarget(event: DragEvent) {
+    const { dataTransfer, target } = event;
+    if (!draggedRow || !dataTransfer?.types.includes(engineRowDragType) || !(target instanceof Element)) return;
+    const row = target.closest("tr");
+    if (!row || row.parentElement !== engineRows || row === draggedRow) return;
+
+    const { top, height } = row.getBoundingClientRect();
+    const before = event.clientY < top + height / 2;
+    const from = draggedRow.sectionRowIndex;
+    const targetIndex = row.sectionRowIndex;
+    const insertionIndex = before ? targetIndex : targetIndex + 1;
+    const to = from < insertionIndex ? insertionIndex - 1 : insertionIndex;
+    if (from === to) return;
+    return { row, position: before ? "before" : "after", dataTransfer, from, to };
+  }
+
+  function preventDropNavigation(event: DragEvent): void {
+    const { dataTransfer } = event;
+    if (dataTransfer?.types.some((type) => type === "Files" || type === "text/uri-list")) {
+      event.preventDefault();
+      dataTransfer.dropEffect = "none";
+    }
+  }
+
   function renderTable(): void {
+    clearEngineDrag();
     updateResourceStatus();
-    const tbody = document.querySelector("#engineTable tbody");
-    if (!tbody) return;
-    tbody.replaceChildren();
+    engineRows.replaceChildren();
     engines.forEach((eng, idx) => {
       const tr = document.createElement("tr");
       const nameTd = document.createElement("td");
       nameTd.textContent = eng.name;
+      if (engines.length > 1) {
+        nameTd.className = "engine-name-draggable";
+        nameTd.prepend(engineDragHandle(tr));
+      }
       const badges = document.createElement("div");
       badges.className = "engine-badges";
       if (eng.skipAnalysisDB) badges.append(badge("No DB", "engine-badge-no-db"));
@@ -148,9 +210,9 @@ export function initEditor(): void {
       const actionTd = document.createElement("td");
       actionTd.className = "engine-actions";
       actionTd.append(
-        actionButton(text("editor.moveUp", lang), "", () => { moveEngine(engines, idx, -1); renderTable(); }, idx === 0),
+        actionButton(text("editor.moveUp", lang), "", () => { moveEngine(engines, idx, idx - 1); renderTable(); }, idx === 0),
         document.createTextNode(" "),
-        actionButton(text("editor.moveDown", lang), "", () => { moveEngine(engines, idx, 1); renderTable(); }, idx === engines.length - 1),
+        actionButton(text("editor.moveDown", lang), "", () => { moveEngine(engines, idx, idx + 1); renderTable(); }, idx === engines.length - 1),
         document.createTextNode(" "),
         actionButton(text("editor.duplicate", lang), "btn-info", () => { duplicateEngine(engines, idx, generateId); renderTable(); }),
         document.createTextNode(" "),
@@ -163,7 +225,7 @@ export function initEditor(): void {
         }),
       );
       tr.append(nameTd, typeTd, resourceTd, actionTd);
-      tbody.append(tr);
+      engineRows.append(tr);
     });
   }
 
@@ -981,6 +1043,30 @@ export function initEditor(): void {
       const next = normalizeLang((e.target as HTMLSelectElement).value) ?? "ja";
       void setLang(next);
     });
+    engineRows.addEventListener("dragover", (event) => {
+      const target = engineDropTarget(event);
+      if (markedRow !== target?.row) clearDropMarker();
+      if (!target) return;
+      event.preventDefault();
+      target.dataTransfer.dropEffect = "move";
+      target.row.dataset.dropPosition = target.position;
+      markedRow = target.row;
+    });
+    engineRows.addEventListener("dragleave", (event) => {
+      if (!(event.relatedTarget instanceof Node) || !engineRows.contains(event.relatedTarget)) {
+        clearDropMarker();
+      }
+    });
+    engineRows.addEventListener("drop", (event) => {
+      const target = engineDropTarget(event);
+      if (!target) return;
+      event.preventDefault();
+      moveEngine(engines, target.from, target.to);
+      renderTable();
+    });
+    // Don't let an external file or link navigate away from unsaved edits.
+    window.addEventListener("dragover", preventDropNavigation);
+    window.addEventListener("drop", preventDropNavigation);
     // The seeded default group takes the backend's core count as its budget.
     await refreshMachineCores();
     await loadRegistry();

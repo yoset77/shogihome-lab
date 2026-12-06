@@ -47,6 +47,8 @@ pub fn create_window(handle: &tauri::AppHandle) -> Result<(), String> {
     .title("ShogiHome Lab Config Editor")
     .inner_size(880.0, 960.0)
     .min_inner_size(600.0, 600.0)
+    // Let the WebView receive HTML row drags instead of Tauri's file-drop handler.
+    .disable_drag_drop_handler()
     .build();
     if let Err(error) = result {
         // A concurrent opener may have won the race and own the live window;

@@ -48,12 +48,19 @@ describe("normalizeType", () => {
 });
 
 describe("engine list ops", () => {
-  it("moves and duplicates with fresh ids", () => {
-    const list = [engine({ id: "a" }), engine({ id: "b" })];
-    moveEngine(list, 0, 1);
-    expect(list.map((e) => e.id)).toEqual(["b", "a"]);
+  it("moves an entry directly to either end, keeping other entries in order", () => {
+    const list = ["a", "b", "c", "d"].map((id) => engine({ id }));
+    moveEngine(list, 0, 3);
+    expect(list.map((e) => e.id)).toEqual(["b", "c", "d", "a"]);
+    moveEngine(list, 2, 0);
+    expect(list.map((e) => e.id)).toEqual(["d", "b", "c", "a"]);
     moveEngine(list, 0, -1);
-    expect(list.map((e) => e.id)).toEqual(["b", "a"]);
+    moveEngine(list, list.length, 0);
+    expect(list.map((e) => e.id)).toEqual(["d", "b", "c", "a"]);
+  });
+
+  it("duplicates with a fresh id", () => {
+    const list = [engine({ id: "a" }), engine({ id: "b" })];
     duplicateEngine(list, 0, () => "copy-id");
     expect(list[1].id).toBe("copy-id");
     expect(list[1].name).toContain("(Copy)");

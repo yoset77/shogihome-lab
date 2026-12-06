@@ -208,7 +208,17 @@ def _drive_gui(port, pid):
             editor.wait_for_url("**/editor.html", timeout=15000)
             expect(editor.locator("#addEngineBtn")).to_be_visible(timeout=15000)
             print(f"Editor rendered (open {attempt + 1})", flush=True)
+            names = editor.locator("#engineTable tbody tr td:first-child")
             if attempt == 0:
+                expect(names).to_have_text(["First", "Second", "Third"])
+                rows = editor.locator("#engineTable tbody tr")
+                rows.last.locator(".engine-drag-handle").drag_to(
+                    rows.first, target_position={"x": 60, "y": 8}, timeout=10000
+                )
+                expect(names).to_have_text(["Third", "First", "Second"])
+                save = editor.locator("#saveBtn")
+                save.click()
+                expect(save).to_be_enabled()
                 editor.locator("#addEngineBtn").click()
                 print("Opening file picker", flush=True)
                 editor.locator("#browseBtn").click()
@@ -222,6 +232,8 @@ def _drive_gui(port, pid):
                 with editor.expect_event("close", timeout=15000):
                     close_native(hwnd)
                 print("File picker cancelled and editor closed", flush=True)
+            else:
+                expect(names).to_have_text(["Third", "First", "Second"])
 
         # Exit with the reopened editor still present.
         main.locator("#exitBtn").click()
@@ -255,7 +267,13 @@ def test_editor_open_browse_close_reopen_and_exit(tmp_path):
         "require('node:net').createServer(s => s.end()).listen(Number(process.env.PORT), '127.0.0.1');\n",
         encoding="utf-8",
     )
-    (config / "engines.json").write_text("[]", encoding="utf-8")
+    (config / "engines.json").write_text(
+        json.dumps([
+            {"id": name.lower(), "name": name, "path": "engine.exe"}
+            for name in ("First", "Second", "Third")
+        ]),
+        encoding="utf-8",
+    )
     with ExitStack() as reservations:
         ports = []
         for _ in range(3):

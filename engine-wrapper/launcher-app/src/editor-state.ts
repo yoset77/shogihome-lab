@@ -88,10 +88,12 @@ export function addGroup(engines: EngineEntry[], virtual: Group[], name: string,
   return { id, created: true };
 }
 
-export function moveEngine(engines: EngineEntry[], index: number, direction: -1 | 1): void {
-  const target = index + direction;
-  if (index < 0 || index >= engines.length || target < 0 || target >= engines.length) return;
-  [engines[index], engines[target]] = [engines[target], engines[index]];
+/** Move one entry to its final index, preserving the order of the other entries. */
+export function moveEngine(engines: EngineEntry[], from: number, to: number): void {
+  if (!Number.isInteger(from) || !Number.isInteger(to)) return;
+  if (from === to || from < 0 || from >= engines.length || to < 0 || to >= engines.length) return;
+  const [engine] = engines.splice(from, 1);
+  engines.splice(to, 0, engine);
 }
 
 export function duplicateEngine(engines: EngineEntry[], index: number, idGen: () => string): void {
