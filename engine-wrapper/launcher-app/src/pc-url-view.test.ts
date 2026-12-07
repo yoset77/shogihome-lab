@@ -7,8 +7,6 @@ describe("pc-url-view", () => {
       url: "http://127.0.0.1:8140",
       allowed: true,
       qrUrl: "http://192.168.1.10:8140",
-      bind: "0.0.0.0",
-      autoOrigins: true,
     });
     expect(display.displayedUrl).toBe("http://192.168.1.10:8140");
     expect(display.openUrl).toBe("http://127.0.0.1:8140");
@@ -22,8 +20,6 @@ describe("pc-url-view", () => {
       url: "https://shogi.example.com",
       allowed: true,
       qrUrl: null,
-      bind: "0.0.0.0",
-      autoOrigins: false,
     });
     expect(display.displayedUrl).toBe("https://shogi.example.com");
     expect(display.openUrl).toBe("https://shogi.example.com");
@@ -36,8 +32,6 @@ describe("pc-url-view", () => {
       url: "http://127.0.0.1:8140",
       allowed: false,
       qrUrl: null,
-      bind: "127.0.0.1",
-      autoOrigins: true,
     });
     expect(display.displayedUrl).toBe("http://127.0.0.1:8140");
     expect(display.openUrl).toBe("http://127.0.0.1:8140");
@@ -50,16 +44,12 @@ describe("pc-url-view", () => {
       url: "http://127.0.0.1:8140",
       allowed: true,
       qrUrl: "http://192.168.1.10:8140",
-      bind: "0.0.0.0",
-      autoOrigins: true,
     }))).toBe(true);
     // Not allowed: the button is disabled, so the text must not open either.
     expect(isPcUrlClickable(resolvePcUrlDisplay({
       url: "http://127.0.0.1:8140",
       allowed: false,
       qrUrl: null,
-      bind: "127.0.0.1",
-      autoOrigins: true,
     }))).toBe(false);
     // Cleared state: no stale URL stays actionable.
     expect(isPcUrlClickable(clearedPcUrlDisplay())).toBe(false);
@@ -99,8 +89,6 @@ describe("pc-url-view", () => {
       url: "http://127.0.0.1:8140",
       allowed: true,
       qrUrl: "http://192.168.1.10:8140",
-      bind: "0.0.0.0",
-      autoOrigins: true,
     });
     expect(stale.qrUrl).not.toBeNull();
     expect(cleared).not.toEqual(stale);

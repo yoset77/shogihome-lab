@@ -110,7 +110,7 @@ pub fn portable_services_with_env_with(
     let wrapper_dir = paths.config_dir();
     let mut specs = Vec::new();
     let mut expectations = HashMap::new();
-    for (name, cwd, program, args, port_key, default_port, default_host) in [
+    for (name, cwd, program, args, port_key, default_port) in [
         (
             "server",
             server_dir.clone(),
@@ -121,7 +121,6 @@ pub fn portable_services_with_env_with(
                 .into_owned()],
             "PORT",
             "8140",
-            "0.0.0.0",
         ),
         (
             "wrapper",
@@ -137,7 +136,6 @@ pub fn portable_services_with_env_with(
             ],
             "LISTEN_PORT",
             "4082",
-            "127.0.0.1",
         ),
     ] {
         let file_map = if name == "server" {
@@ -152,19 +150,24 @@ pub fn portable_services_with_env_with(
         // server, documented CLI > env > file precedence for the wrapper).
         // Parent names are case-insensitive on Windows, like Node's
         // `process.env` on the main thread.
-        let value = |key: &str, default: &str| {
+        let value = |key: &str| {
             parent_lookup_with(parent, key, parent_case_insensitive)
-                .cloned()
-                .or_else(|| file_map.get(key).cloned())
-                .unwrap_or_else(|| default.to_string())
+                .or_else(|| file_map.get(key))
+                .map(String::as_str)
         };
-        let bind = value("BIND_ADDRESS", default_host);
-        let host = match bind.as_str() {
+        let bind = value("BIND_ADDRESS");
+        let bind = if name == "server" {
+            crate::network::server_bind(bind)
+        } else {
+            bind.unwrap_or("127.0.0.1")
+        };
+        let host = match bind {
             "0.0.0.0" => "127.0.0.1".into(),
             "::" => "::1".into(),
-            _ => bind,
+            _ => bind.into(),
         };
-        let port = value(port_key, default_port)
+        let port = value(port_key)
+            .unwrap_or(default_port)
             .parse::<u16>()
             .map_err(|e| LauncherError::msg(format!("invalid {port_key}: {e}")))?;
         expectations.insert(name.to_string(), ReadyExpectation { host, port });

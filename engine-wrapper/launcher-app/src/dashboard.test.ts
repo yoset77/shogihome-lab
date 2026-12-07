@@ -6,6 +6,7 @@ import { listen, type EventCallback } from "@tauri-apps/api/event";
 import { message } from "@tauri-apps/plugin-dialog";
 import { api } from "./api";
 import { initDashboard } from "./dashboard";
+import { text } from "./i18n";
 import { startAfterMigration } from "./startup";
 
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
@@ -15,6 +16,7 @@ vi.mock("./startup", () => ({ startAfterMigration: vi.fn() }));
 vi.mock("./api", () => ({
   api: {
     getUiLanguage: vi.fn(),
+    setUiLanguage: vi.fn(),
     getStatus: vi.fn(),
     getPcUrl: vi.fn(),
     checkUpdate: vi.fn(),
@@ -31,7 +33,7 @@ function emitEvent(event: string, payload: unknown = {}) {
   listener!({ event, id: 0, payload });
 }
 
-describe.each(["ja", "en"] as const)("dashboard settings restart (%s)", (lang) => {
+describe.each(["ja", "en"] as const)("dashboard (%s)", (lang) => {
   const restartButton = () => document.getElementById("restartBtn") as HTMLButtonElement;
   const statusLabel = () => document.getElementById("statusLabel")!;
 
@@ -46,6 +48,7 @@ describe.each(["ja", "en"] as const)("dashboard settings restart (%s)", (lang) =
       return vi.fn<() => void>();
     });
     vi.mocked(api.getUiLanguage).mockResolvedValue(lang);
+    vi.mocked(api.setUiLanguage).mockResolvedValue(undefined);
     vi.mocked(api.getStatus).mockResolvedValue({ state: "running", services: {} });
     vi.mocked(api.getPcUrl).mockResolvedValue({
       url: "http://127.0.0.1:8140", allowed: true, qrUrl: null,
@@ -68,6 +71,44 @@ describe.each(["ja", "en"] as const)("dashboard settings restart (%s)", (lang) =
       expect(restartButton().disabled).toBe(false);
     });
   }
+
+  it("keeps the network notice hidden when switching languages after a failed URL refresh", async () => {
+    await openDashboard();
+    const networkNotice = document.getElementById("customNetwork")!;
+    expect(networkNotice.hidden).toBe(false);
+
+    vi.mocked(api.getPcUrl).mockRejectedValueOnce(new Error("URL lookup failed"));
+    emitEvent("launcher-status");
+    await vi.waitFor(() => {
+      expect(document.getElementById("pcUrl")!.textContent).toBe(text("statusError", lang));
+    });
+    expect(networkNotice.hidden).toBe(true);
+
+    let finish!: (info: Awaited<ReturnType<typeof api.getPcUrl>>) => void;
+    vi.mocked(api.getPcUrl).mockImplementationOnce(
+      () => new Promise((resolve) => { finish = resolve; }),
+    );
+    const nextLang = lang === "ja" ? "en" : "ja";
+    const langSelect = document.getElementById("langSelect") as HTMLSelectElement;
+    langSelect.value = nextLang;
+    langSelect.dispatchEvent(new Event("change"));
+
+    await vi.waitFor(() => expect(finish).toBeDefined());
+    expect(networkNotice.hidden).toBe(true);
+    finish({
+      url: "http://127.0.0.1:8140",
+      allowed: true,
+      qrUrl: null,
+      bind: "0.0.0.0",
+      autoOrigins: false,
+    });
+    await vi.waitFor(() => {
+      expect(networkNotice.hidden).toBe(false);
+      expect(document.getElementById("customNetworkBody")!.textContent).toBe(
+        text("networkInfo", nextLang, "0.0.0.0", "off"),
+      );
+    });
+  });
 
   it("owns the requested restart and refreshes the URL after completion", async () => {
     let finish!: (generation: number) => void;

@@ -1,7 +1,61 @@
 //! The runtime builder and launcher must agree on native executable names.
+use shogihome_launcher::network::access_urls_from_env;
 use shogihome_launcher::service::{
     portable_services, portable_services_with_env, portable_services_with_env_with,
 };
+use shogihome_launcher::settings::{load_settings, save, EnvPaths, SettingValue};
+use std::collections::HashMap;
+
+#[test]
+fn server_bind_matches_connection_display_and_settings() {
+    let root = std::env::temp_dir().join(format!("portable-bind-{}", std::process::id()));
+    let server = root.join("shogihome");
+    let wrapper = root.join("engine-wrapper");
+    std::fs::create_dir_all(&server).unwrap();
+    std::fs::create_dir_all(&wrapper).unwrap();
+    let paths = EnvPaths::new(&server, &wrapper);
+    let parent = HashMap::new();
+    for (content, bind) in [
+        ("PORT=18140\n", "127.0.0.1"),
+        ("PORT=18140\nBIND_ADDRESS=\n", "127.0.0.1"),
+        ("PORT=18140\nBIND_ADDRESS=0.0.0.0\n", "0.0.0.0"),
+    ] {
+        std::fs::write(&paths.server, content).unwrap();
+        let plan = portable_services_with_env(&root, &parent).unwrap();
+        let env = plan.specs[0].env.iter().cloned().collect();
+        let urls = access_urls_from_env(&env, &parent, "192.168.1.10");
+        assert_eq!(plan.expectations["server"].host, "127.0.0.1");
+        assert_eq!(urls.bind, bind);
+        assert_eq!(urls.url, "http://127.0.0.1:18140");
+        assert_eq!(urls.qr_url.is_some(), bind == "0.0.0.0");
+
+        let (mut values, _) = load_settings(&paths);
+        assert_eq!(values["BIND_ADDRESS"], SettingValue::Text(bind.into()));
+        values.insert("PORT".into(), SettingValue::Text("18141".into()));
+        save(&values, &paths).unwrap();
+        let saved = std::fs::read_to_string(&paths.server).unwrap();
+        assert!(saved.contains(&format!("BIND_ADDRESS={bind}\n")));
+    }
+    let parent = HashMap::from([("BIND_ADDRESS".into(), String::new())]);
+    let plan = portable_services_with_env(&root, &parent).unwrap();
+    let env: HashMap<_, _> = plan.specs[0].env.iter().cloned().collect();
+    assert!(env["BIND_ADDRESS"].is_empty());
+    assert_eq!(plan.expectations["server"].host, "127.0.0.1");
+    assert!(access_urls_from_env(&env, &parent, "192.168.1.10")
+        .qr_url
+        .is_none());
+
+    save(
+        &HashMap::from([("PORT".into(), SettingValue::Text("18142".into()))]),
+        &paths,
+    )
+    .unwrap();
+    assert_eq!(
+        load_settings(&paths).0["BIND_ADDRESS"],
+        SettingValue::Text("0.0.0.0".into())
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}
 
 #[test]
 fn portable_plan_uses_native_names_and_one_config_snapshot() {
