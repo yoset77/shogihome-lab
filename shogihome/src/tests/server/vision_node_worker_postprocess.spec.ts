@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assemblePosition } from "@/server/vision/node-worker/postprocess";
+import { assemblePosition, rankPositionCandidates } from "@/server/vision/node-worker/postprocess";
 import type { RecognizedCell } from "@/server/vision/node-worker/types";
 
 const emptyCell = (): RecognizedCell => ({
@@ -20,7 +20,7 @@ describe("Node vision worker postprocess", () => {
       ],
     };
 
-    const response = assemblePosition(recognized, "black", [], null);
+    const response = assemblePosition(rankPositionCandidates(recognized), "black", [], null);
 
     expect(response.sfen).toBe("9/9/9/9/9/9/9/9/L8 b - 1");
   });
@@ -44,7 +44,7 @@ describe("Node vision worker postprocess", () => {
       ],
     };
 
-    const response = assemblePosition(recognized, "black", [], { R: 1 });
+    const response = assemblePosition(rankPositionCandidates(recognized), "black", [], { R: 1 });
 
     expect(response.sfen).toBe("9/9/9/9/4RR3/9/9/9/9 b R 1");
     expect(response.warnings.some((warning) => warning.code === "PIECE_COUNT_INVALID")).toBe(true);
@@ -57,7 +57,7 @@ describe("Node vision worker postprocess", () => {
   it("warns when hand pieces alone exceed the physical inventory", () => {
     const recognized = Array.from({ length: 9 }, () => Array.from({ length: 9 }, emptyCell));
 
-    const response = assemblePosition(recognized, "black", [], { R: 3 });
+    const response = assemblePosition(rankPositionCandidates(recognized), "black", [], { R: 3 });
 
     expect(response.sfen).toBe("9/9/9/9/9/9/9/9/9 b 3R 1");
     expect(response.warnings.some((warning) => warning.code === "PIECE_COUNT_INVALID")).toBe(true);
@@ -83,7 +83,7 @@ describe("Node vision worker postprocess", () => {
       candidates: [{ piece: "P", confidence: 0.99 }],
     };
 
-    const response = assemblePosition(recognized, "black", [], null);
+    const response = assemblePosition(rankPositionCandidates(recognized), "black", [], null);
     const boardSfen = response.sfen.split(" ")[0];
 
     expect(boardSfen.match(/[Pp]/g)).toHaveLength(18);
