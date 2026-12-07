@@ -1,6 +1,7 @@
 import type { BoardDetection, Point, RawImage } from "./types.js";
 import {
   letterboxImage,
+  toRgbNchw,
   scaleBoxesFromLetterbox,
   orderQuadrilateral,
   nms,
@@ -23,15 +24,7 @@ export const detectBoard = async (image: RawImage, modelDir: string): Promise<Bo
   const inputWidth = 640;
 
   const { image: padded, gain, padLeft, padTop } = letterboxImage(image, inputWidth, inputHeight);
-
-  const rgb = new Float32Array(3 * inputWidth * inputHeight);
-  for (let i = 0; i < inputWidth * inputHeight; i++) {
-    rgb[i] = padded.data[i * 4] / 255.0;
-    rgb[inputWidth * inputHeight + i] = padded.data[i * 4 + 1] / 255.0;
-    rgb[2 * inputWidth * inputHeight + i] = padded.data[i * 4 + 2] / 255.0;
-  }
-
-  const tensor = createTensor(inputName, rgb, [1, 3, inputHeight, inputWidth]);
+  const tensor = createTensor(inputName, toRgbNchw(padded), [1, 3, inputHeight, inputWidth]);
   const results = await session.run({ [inputName]: tensor });
 
   const boxOutput = results[outputNames[0]];

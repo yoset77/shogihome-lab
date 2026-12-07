@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Point, RawImage } from "@/server/vision/node-worker/types";
 import {
   imageMeanColor,
@@ -6,7 +6,17 @@ import {
   warpPolygonRegion,
   warpPerspective,
 } from "@/server/vision/node-worker/geometry";
-import { buildHandRegions } from "@/server/vision/node-worker/hand-detector";
+import { buildHandRegions, detectHandPieces } from "@/server/vision/node-worker/hand-detector";
+
+const runHandModel = vi.hoisted(() => vi.fn());
+vi.mock("@/server/vision/node-worker/session.js", () => ({
+  loadSession: async () => ({
+    inputNames: ["images"],
+    outputNames: ["output"],
+    run: runHandModel,
+  }),
+  createTensor: (_name: string, data: Float32Array, dims: number[]) => ({ data, dims }),
+}));
 
 const makeImage = (width: number, height: number, fill: [number, number, number]): RawImage => {
   const data = new Uint8Array(width * height * 4);
@@ -239,5 +249,45 @@ describe("buildHandRegions", () => {
 
     const regions = buildHandRegions(image, corners);
     expect(regions).toHaveLength(0);
+  });
+});
+
+describe("detectHandPieces", () => {
+  it("centers the rectified crop without stretching and ignores padding-only detections", async () => {
+    const fill: [number, number, number] = [20, 80, 200];
+    const image = makeImage(11, 21, fill);
+    runHandModel.mockImplementationOnce(
+      async ({ images: { data, dims } }: { images: { data: Float32Array; dims: number[] } }) => {
+        expect(dims).toEqual([1, 3, 640, 640]);
+        const planeSize = 640 * 640;
+        const readRgb = (index: number) => [
+          data[index],
+          data[planeSize + index],
+          data[2 * planeSize + index],
+        ];
+        const expectedFill = fill.map((value) => Math.fround(value / 255));
+        const padding = Math.fround(114 / 255);
+        // The resized crop is 335×640, with 152 pixels on the left and 153 on the right.
+        for (const rowStart of [0, 639 * 640]) {
+          expect(readRgb(rowStart + 151)).toEqual([padding, padding, padding]);
+          expect(readRgb(rowStart + 152)).toEqual(expectedFill);
+          expect(readRgb(rowStart + 486)).toEqual(expectedFill);
+          expect(readRgb(rowStart + 487)).toEqual([padding, padding, padding]);
+        }
+
+        const predictions = [
+          [200, 80, 20, 20, 0.9, 0, 0, 0, 0, 0, 0],
+          [201, 80, 20, 20, 0.8, 0, 0, 0, 0, 0, 0],
+          // Exclude the higher-scoring box in the padding before suppressing overlaps.
+          [497, 80, 20, 20, 0, 0, 0.95, 0, 0, 0, 0],
+          [492, 80, 20, 20, 0, 0.85, 0, 0, 0, 0, 0],
+        ];
+        return { output: { data: new Float32Array(predictions.flat()), dims: [1, 4, 11] } };
+      },
+    );
+
+    const counts = await detectHandPieces([{ owner: "black", placement: "right", image }], ".");
+
+    expect(counts).toEqual({ black: { P: 1, L: 1 }, white: {} });
   });
 });
