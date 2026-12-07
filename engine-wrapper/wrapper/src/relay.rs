@@ -49,9 +49,8 @@ pub struct RelayContext {
 /// Serve one client connection until close. Owns the engine child (if any)
 /// and runs exactly one cleanup at the end.
 ///
-/// Every pre-spawn wait (auth challenge/response, first command, `list`
-/// reply) races listener shutdown: no child is owned yet, so a shutdown
-/// simply ends the connection and lets the listener drain finish.
+/// Pre-spawn I/O races listener shutdown: no child is owned yet, so shutdown
+/// can end the connection without waiting for the configuration read.
 pub async fn handle_connection(stream: TcpStream, ctx: RelayContext, mut permit: ConnectionPermit) {
     let (read_half, write_half) = stream.into_split();
     let mut reader = BufReader::new(read_half);
@@ -80,9 +79,14 @@ pub async fn handle_connection(stream: TcpStream, ctx: RelayContext, mut permit:
     permit.finish_initial();
 
     if command == "list" {
+        let Some(document) =
+            load_registry(&ctx.config_dir, &mut shutdown, load_engines_document).await
+        else {
+            return;
+        };
         // Forward the document verbatim so the server can read resource
         // settings; legacy array roots still arrive as an array.
-        let body = match load_engines_document(&ctx.config_dir) {
+        let body = match document {
             Ok(document) => serde_json::to_string(&document).unwrap_or_else(|_| "[]".to_string()),
             Err(err) => {
                 log::warn_compat(&err);
@@ -110,7 +114,9 @@ pub async fn handle_connection(stream: TcpStream, ctx: RelayContext, mut permit:
         return;
     };
 
-    let engines = load_engines(&ctx.config_dir);
+    let Some(engines) = load_registry(&ctx.config_dir, &mut shutdown, load_engines).await else {
+        return;
+    };
     let Some(def) = find_engine(&engines, &engine_id) else {
         write_error(
             &mut writer,
@@ -190,6 +196,25 @@ pub async fn handle_connection(stream: TcpStream, ctx: RelayContext, mut permit:
 
     let stdin = relay_loop(&mut reader, &mut writer, &mut child, option_lines, &ctx).await;
     cleanup(&mut writer, &mut child, stdin).await;
+}
+
+async fn load_registry<T: Send + 'static>(
+    config_dir: &Arc<Path>,
+    shutdown: &mut watch::Receiver<bool>,
+    load: fn(&Path) -> T,
+) -> Option<T> {
+    let config_dir = Arc::clone(config_dir);
+    tokio::select! {
+        biased;
+        _ = shutdown.changed() => None,
+        result = tokio::task::spawn_blocking(move || load(&config_dir)) => match result {
+            Ok(value) => Some(value),
+            Err(err) => {
+                log::warn_compat(&format!("engine registry load task failed: {err}"));
+                None
+            }
+        }
+    }
 }
 
 /// CRAM-SHA256 handshake. Returns true when the client may proceed.
@@ -299,11 +324,12 @@ async fn relay_loop(
                 // on a pipe or on a client that has stopped reading.
                 let _ = tokio::time::timeout(DRAIN_TIMEOUT, async {
                     if let Some(out) = stdout.as_mut() {
-                        drain_stream(out, &mut obuf, writer, &mut shutdown).await;
+                        drain_stream(out, &mut obuf, writer, &mut shutdown).await?;
                     }
                     if let Some(err) = stderr.as_mut() {
-                        drain_stream(err, &mut ebuf, writer, &mut shutdown).await;
+                        drain_stream(err, &mut ebuf, writer, &mut shutdown).await?;
                     }
+                    Ok::<(), ()>(())
                 }).await;
                 break;
             }
@@ -346,7 +372,7 @@ async fn relay_loop(
                 match result {
                     Ok(0) => {
                         stdout_eof = true;
-                        if flush_remainder(&mut obuf, writer, &mut shutdown).await.is_err() {
+                        if flush_line(&mut obuf, writer, &mut shutdown).await.is_err() {
                             break;
                         }
                     }
@@ -368,7 +394,7 @@ async fn relay_loop(
                 match result {
                     Ok(0) => {
                         stderr_eof = true;
-                        if flush_remainder(&mut ebuf, writer, &mut shutdown).await.is_err() {
+                        if flush_line(&mut ebuf, writer, &mut shutdown).await.is_err() {
                             break;
                         }
                     }
@@ -452,41 +478,31 @@ async fn stdin_write(
     }
 }
 
-/// Append `chunk` to the pending buffer and forward complete lines.
-/// A socket write failure aborts the relay (callers break to cleanup).
+/// Forward complete lines, retaining only the unfinished line between reads.
+/// An oversized line or socket write failure ends the relay.
 async fn forward_bytes(
     chunk: &[u8],
     pending: &mut Vec<u8>,
     writer: &mut OwnedWriteHalf,
     shutdown: &mut watch::Receiver<bool>,
 ) -> Result<(), ()> {
-    if pending.len() + chunk.len() > MAX_LINE_BYTES * 2 {
-        return Ok(()); // Shed overload instead of growing without bound.
-    }
-    pending.extend_from_slice(chunk);
-    while let Some(pos) = pending.iter().position(|&b| b == b'\n') {
-        let line: Vec<u8> = pending.drain(..=pos).collect();
-        let text = decode_line(trim_newline(&line));
-        let mut payload = text.into_bytes();
-        payload.push(b'\n');
-        socket_write(writer, &payload, shutdown).await?;
-    }
-    // Flush even with no complete line so partial output is not stuck behind
-    // a full buffer; a failed flush is a failed client.
-    tokio::select! {
-        biased;
-        _ = shutdown.changed() => Err(()),
-        res = tokio::time::timeout(WRITE_TIMEOUT, writer.flush()) => {
-            match res {
-                Ok(Ok(())) => Ok(()),
-                _ => Err(()),
-            }
+    for fragment in chunk.split_inclusive(|&byte| byte == b'\n') {
+        if pending.len() + fragment.len() > MAX_LINE_BYTES {
+            log::warn_compat(&format!(
+                "engine output line exceeds {MAX_LINE_BYTES} bytes; closing relay"
+            ));
+            return Err(());
+        }
+        pending.extend_from_slice(fragment);
+        if fragment.ends_with(b"\n") {
+            flush_line(pending, writer, shutdown).await?;
         }
     }
+    Ok(())
 }
 
-/// Forward an unterminated trailing line (Node parity: flush on EOF).
-async fn flush_remainder(
+/// Forward a complete line or an unterminated trailing line at EOF.
+async fn flush_line(
     pending: &mut Vec<u8>,
     writer: &mut OwnedWriteHalf,
     shutdown: &mut watch::Receiver<bool>,
@@ -494,8 +510,8 @@ async fn flush_remainder(
     if pending.is_empty() {
         return Ok(());
     }
-    let rest: Vec<u8> = std::mem::take(pending);
-    let text = decode_line(trim_newline(&rest));
+    let text = decode_line(trim_newline(pending));
+    pending.clear();
     let mut payload = text.into_bytes();
     payload.push(b'\n');
     socket_write(writer, &payload, shutdown).await
@@ -516,24 +532,16 @@ async fn drain_stream(
     pending: &mut Vec<u8>,
     writer: &mut OwnedWriteHalf,
     shutdown: &mut watch::Receiver<bool>,
-) {
+) -> Result<(), ()> {
     let mut tmp = vec![0u8; 8192];
     loop {
         match pipe.read(&mut tmp).await {
             Ok(0) => break,
-            Ok(n) => {
-                if forward_bytes(&tmp[..n], pending, writer, shutdown)
-                    .await
-                    .is_err()
-                {
-                    pending.clear();
-                    break;
-                }
-            }
+            Ok(n) => forward_bytes(&tmp[..n], pending, writer, shutdown).await?,
             Err(_) => break,
         }
     }
-    let _ = flush_remainder(pending, writer, shutdown).await;
+    flush_line(pending, writer, shutdown).await
 }
 
 /// Idempotent end-of-session cleanup: `quit` -> 5s -> tree SIGTERM/taskkill

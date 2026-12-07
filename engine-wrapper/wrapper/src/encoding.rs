@@ -5,9 +5,8 @@
 //! result is always forwarded toward the server as UTF-8. Engine stdin is
 //! never transcoded to CP932.
 
-/// Maximum buffered bytes for one engine output line (1 MiB, matching the
-/// server-side engine-list cap scale). Lines beyond this abort the session
-/// instead of growing memory without bound.
+/// Maximum raw bytes per line, including a newline when present.
+/// Longer lines abort the session instead of growing memory without bound.
 pub const MAX_LINE_BYTES: usize = 1024 * 1024;
 
 /// Decode one engine output line (newline already stripped by the caller).

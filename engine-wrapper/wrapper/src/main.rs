@@ -26,9 +26,12 @@
 //! and supervised launches observe the same engine environment.
 
 use std::path::PathBuf;
+use std::process::ExitCode;
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::net::TcpListener;
 use tokio::sync::watch;
+use tokio::task::JoinSet;
 
 mod admission;
 mod auth;
@@ -43,7 +46,7 @@ use crate::config::{load_engines, log, resolve_config_dir};
 use crate::relay::{handle_connection, RelayContext};
 
 /// Graceful-shutdown deadline for live sessions (matches Node's 10s).
-const SHUTDOWN_DEADLINE: std::time::Duration = std::time::Duration::from_secs(10);
+const SHUTDOWN_DEADLINE: Duration = Duration::from_secs(10);
 
 fn print_usage() {
     eprintln!(
@@ -51,7 +54,7 @@ fn print_usage() {
     );
 }
 
-fn main() {
+fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
     let mut config_override: Option<PathBuf> = None;
     let mut cli_bind: Option<String> = None;
@@ -101,7 +104,7 @@ fn main() {
             "--no-env-file" => no_env_file = true,
             "--help" | "-h" => {
                 print_usage();
-                return;
+                return ExitCode::SUCCESS;
             }
             other => {
                 eprintln!("unknown argument: {other}");
@@ -152,13 +155,16 @@ fn main() {
         .enable_all()
         .build()
         .expect("failed to build tokio runtime");
-    rt.block_on(async_main(
+    let exit = rt.block_on(async_main(
         config_dir,
         runtime.bind,
         runtime.port,
         runtime.token,
         runtime.engine_high_qos,
     ));
+    // A stalled registry read owns no engine and may still be running.
+    rt.shutdown_timeout(Duration::from_secs(1));
+    exit
 }
 
 async fn async_main(
@@ -167,7 +173,7 @@ async fn async_main(
     port: u16,
     token: Option<String>,
     engine_high_qos: bool,
-) {
+) -> ExitCode {
     #[cfg(not(windows))]
     if engine_high_qos {
         log::warn_compat("ENGINE_HIGH_QOS is supported only on Windows; ignoring it");
@@ -212,21 +218,16 @@ async fn async_main(
         shutdown: shutdown_rx,
     };
 
-    let notify = Arc::new(tokio::sync::Notify::new());
-    let notify_signal = notify.clone();
-    tokio::spawn(async move {
-        wait_for_signal().await;
-        notify_signal.notify_one();
-    });
-
-    let mut sessions = tokio::task::JoinSet::new();
+    let shutdown_signal = wait_for_signal();
+    tokio::pin!(shutdown_signal);
+    let mut sessions = JoinSet::new();
     let limits = ConnectionLimits::new();
     let mut rejected = 0u64;
     let mut last_rejection_log = tokio::time::Instant::now();
     loop {
         tokio::select! {
             biased;
-            _ = notify.notified() => break,
+            _ = &mut shutdown_signal => break,
             _ = sessions.join_next(), if !sessions.is_empty() => {},
             accepted = listener.accept() => match accepted {
                 Ok((stream, _)) => {
@@ -252,17 +253,22 @@ async fn async_main(
         }
     }
 
+    drop(listener);
     log::info("shutdown requested; draining sessions");
     shutdown_tx.send_replace(true);
-    match tokio::time::timeout(SHUTDOWN_DEADLINE, sessions.join_all()).await {
-        Ok(_) => {
-            log::info("all sessions closed; exiting");
-        }
-        Err(_) => {
-            log::warn_compat("shutdown deadline exceeded; forcing exit");
-            std::process::exit(1);
-        }
+    drain_sessions(&mut sessions, SHUTDOWN_DEADLINE).await
+}
+
+async fn drain_sessions(sessions: &mut JoinSet<()>, deadline: Duration) -> ExitCode {
+    let drain = async { while sessions.join_next().await.is_some() {} };
+    if tokio::time::timeout(deadline, drain).await.is_ok() {
+        log::info("all sessions closed; exiting");
+        return ExitCode::SUCCESS;
     }
+    log::warn_compat("shutdown deadline exceeded; forcing session cleanup");
+    // Wait for cancellation to drop every owned engine and kill its tree.
+    sessions.shutdown().await;
+    ExitCode::FAILURE
 }
 
 async fn wait_for_signal() {
@@ -270,13 +276,81 @@ async fn wait_for_signal() {
     {
         use tokio::signal::unix::{signal, SignalKind};
         let mut term = signal(SignalKind::terminate()).expect("failed to watch SIGTERM");
+        let hangup = async {
+            // Preserve an ignored SIGHUP inherited from nohup.
+            if sighup_is_ignored().expect("failed to inspect SIGHUP disposition") {
+                std::future::pending().await
+            } else {
+                signal(SignalKind::hangup())
+                    .expect("failed to watch SIGHUP")
+                    .recv()
+                    .await
+            }
+        };
         tokio::select! {
             _ = tokio::signal::ctrl_c() => {},
             _ = term.recv() => {},
+            _ = hangup => {},
         }
     }
     #[cfg(not(unix))]
     {
         let _ = tokio::signal::ctrl_c().await;
+    }
+}
+
+#[cfg(unix)]
+fn sighup_is_ignored() -> std::io::Result<bool> {
+    // SAFETY: A zeroed sigaction is valid; a null new action only queries the current one.
+    unsafe {
+        let mut action: libc::sigaction = std::mem::zeroed();
+        if libc::sigaction(libc::SIGHUP, std::ptr::null(), &mut action) != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(action.sa_sigaction == libc::SIG_IGN)
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::path::Path;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    #[tokio::test]
+    async fn shutdown_deadline_cleans_up_the_session_engine_tree() {
+        let mut child =
+            shogihome_process::spawn_async_engine(Path::new("/bin/sh"), Path::new("/")).unwrap();
+        let mut stdin = child.stdin().take().unwrap();
+        let mut stdout = BufReader::new(child.stdout().take().unwrap());
+        stdin
+            .write_all(b"sleep 60 & echo ready; wait\n")
+            .await
+            .unwrap();
+        let mut line = String::new();
+        tokio::time::timeout(Duration::from_secs(3), stdout.read_line(&mut line))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(line, "ready\n");
+
+        let mut sessions = JoinSet::new();
+        sessions.spawn(async move {
+            let _child = child;
+            std::future::pending().await
+        });
+        assert_eq!(
+            drain_sessions(&mut sessions, Duration::from_millis(50)).await,
+            ExitCode::FAILURE
+        );
+        assert!(sessions.is_empty());
+        // The sleeper inherits stdout; killing only the shell would leave it open.
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(3), stdout.read_line(&mut line))
+                .await
+                .unwrap()
+                .unwrap(),
+            0
+        );
     }
 }

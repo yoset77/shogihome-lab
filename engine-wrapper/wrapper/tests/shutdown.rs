@@ -1,5 +1,5 @@
 //! Shutdown regression tests: every connection phase must observe listener
-//! shutdown so the 10s drain deadline in `main.rs` is never the exit path.
+//! shutdown and normally drain within the graceful deadline in `main.rs`.
 //!
 //! Intentional layering: per-phase drain here, tree kill in
 //! `launcher/tests/stop_tree.rs`, FIN behavior in the wrapper contract suite.
@@ -12,6 +12,7 @@
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpStream;
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
@@ -50,6 +51,14 @@ fn reserve_port() -> u16 {
 }
 
 fn spawn_wrapper(dir: &std::path::Path, token: Option<&str>) -> Wrapper {
+    spawn_wrapper_with_sighup(dir, token, libc::SIG_DFL)
+}
+
+fn spawn_wrapper_with_sighup(
+    dir: &std::path::Path,
+    token: Option<&str>,
+    sighup: libc::sighandler_t,
+) -> Wrapper {
     let port = reserve_port();
     let log_path = dir.join("wrapper.log");
     let log_file = std::fs::File::create(&log_path).expect("log file must be writable");
@@ -66,6 +75,15 @@ fn spawn_wrapper(dir: &std::path::Path, token: Option<&str>) -> Wrapper {
     .stderr(log_file)
     .stdout(Stdio::null())
     .env("WRAPPER_ACCESS_TOKEN", token.unwrap_or_default());
+    // SAFETY: signal is async-signal-safe and only changes the child here.
+    unsafe {
+        cmd.pre_exec(move || {
+            if libc::signal(libc::SIGHUP, sighup) == libc::SIG_ERR {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
     let mut child = cmd.spawn().expect("wrapper must spawn");
     // Wait until the listener is up (the log line only confirms config).
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -103,11 +121,11 @@ fn connect(wrapper: &Wrapper) -> TcpStream {
     }
 }
 
-fn sigterm(child: &mut Child) {
+fn signal(child: &mut Child, signal: libc::c_int) {
     let pid = child.id() as i32;
-    // SAFETY: kill(2) with SIGTERM on our own spawned child.
-    let ret = unsafe { libc::kill(pid, libc::SIGTERM) };
-    assert_eq!(ret, 0, "SIGTERM must be deliverable");
+    // SAFETY: signal our own spawned child.
+    let ret = unsafe { libc::kill(pid, signal) };
+    assert_eq!(ret, 0, "shutdown signal must be deliverable");
 }
 
 fn wait_exit(child: &mut Child, timeout: Duration) -> ExitStatus {
@@ -133,7 +151,7 @@ fn idle_command_wait_exits_cleanly_on_shutdown() {
     // pre-spawn command wait.
     std::thread::sleep(Duration::from_millis(300));
     let started = Instant::now();
-    sigterm(&mut wrapper.child);
+    signal(&mut wrapper.child, libc::SIGHUP);
     let status = wait_exit(&mut wrapper.child, Duration::from_secs(15));
     drop(stream);
     assert!(
@@ -145,6 +163,37 @@ fn idle_command_wait_exits_cleanly_on_shutdown() {
         started.elapsed() < GRACE,
         "shutdown must beat the forced-exit deadline"
     );
+}
+
+#[test]
+fn inherited_ignored_sighup_does_not_shut_down_wrapper() {
+    let dir = prepare_dir("ignored-sighup");
+    std::fs::write(dir.join("engines.json"), "[]").unwrap();
+    let mut wrapper = spawn_wrapper_with_sighup(
+        &dir,
+        Some("shutdown-test-token-at-least-32-characters"),
+        libc::SIG_IGN,
+    );
+    let stream = connect(&wrapper);
+    stream
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    let mut reader = BufReader::new(stream);
+    let mut challenge = String::new();
+    reader.read_line(&mut challenge).unwrap();
+    assert!(challenge.starts_with("auth_cram_sha256 "));
+
+    signal(&mut wrapper.child, libc::SIGHUP);
+    let error = reader
+        .read_line(&mut String::new())
+        .expect_err("the idle connection must stay open after SIGHUP");
+    assert!(matches!(
+        error.kind(),
+        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+    ));
+
+    signal(&mut wrapper.child, libc::SIGTERM);
+    assert!(wait_exit(&mut wrapper.child, GRACE).success());
 }
 
 /// A connection parked mid-handshake (nonce sent, digest never arrives)
@@ -165,7 +214,7 @@ fn auth_wait_exits_cleanly_on_shutdown() {
     // Never answer: the server sits in the handshake response wait.
     std::thread::sleep(Duration::from_millis(300));
     let started = Instant::now();
-    sigterm(&mut wrapper.child);
+    signal(&mut wrapper.child, libc::SIGTERM);
     let status = wait_exit(&mut wrapper.child, Duration::from_secs(15));
     drop(stream);
     drop(log);
@@ -219,7 +268,7 @@ fn blocked_stdin_relay_exits_cleanly_on_shutdown() {
     // Let the pipe fill so the relay is stuck inside a cancellable write.
     std::thread::sleep(Duration::from_secs(1));
     let started = Instant::now();
-    sigterm(&mut wrapper.child);
+    signal(&mut wrapper.child, libc::SIGTERM);
     let status = wait_exit(&mut wrapper.child, Duration::from_secs(20));
     drop(stream);
     flooder.join().expect("flood thread must finish");

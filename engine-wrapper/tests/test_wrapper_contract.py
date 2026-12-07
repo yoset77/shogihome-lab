@@ -8,10 +8,12 @@ engine-wrapper/engines.json is never touched. The fake engine is the
 `fake_usi_engine` cargo example, referenced by absolute path.
 """
 
+import errno
 import hashlib
 import hmac
 import json
 import os
+import signal
 import socket
 import subprocess
 import time
@@ -87,7 +89,9 @@ def _write_engines_json(tmp: Path, engine_path: Path):
     (tmp / "engines.json").write_text(json.dumps(engines), encoding="utf-8")
 
 
-def _start_wrapper(tmp: Path, port: int, token: str | None, *, bind="127.0.0.1"):
+def _start_wrapper(
+    tmp: Path, port: int, token: str | None, *, bind="127.0.0.1", stderr=subprocess.DEVNULL
+):
     env = {
         **os.environ,
         "BIND_ADDRESS": bind,
@@ -106,7 +110,7 @@ def _start_wrapper(tmp: Path, port: int, token: str | None, *, bind="127.0.0.1")
         cwd=str(tmp),
         env=env,
         stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+        stderr=stderr,
     )
     return proc
 
@@ -119,7 +123,7 @@ def wrapper(tmp_path):
     proc = _start_wrapper(tmp_path, port, None)
     try:
         _wait_port(port)
-        yield {"port": port, "log": tmp_path / "engine.log"}
+        yield {"port": port, "log": tmp_path / "engine.log", "process": proc}
     finally:
         proc.terminate()
         try:
@@ -566,6 +570,17 @@ def test_cp932_engine_output_arrives_as_utf8(wrapper):
     sock.close()
 
 
+@pytest.mark.parametrize("command", ["test_long_stdout", "test_long_stderr_exit"])
+def test_oversized_engine_output_closes_relay(wrapper, command):
+    sock, f = _run_and_wait_usiok(wrapper["port"])
+    with sock, f:
+        sock.sendall(f"{command}\n".encode())
+        if command == "test_long_stdout":
+            assert _readline(f) == "x" * (1024 * 1024 - 1) + "\n"
+            assert _readline(f) == "readyok\n"
+        assert f.read() == ""
+
+
 def test_rust_dotenv_supplies_listen_port_when_env_absent(tmp_path):
     port = _free_port()
     _write_engines_json(tmp_path, _fake_engine_path())
@@ -615,3 +630,59 @@ def test_rust_parent_exit_cleans_inherited_pipes_and_flushes_final_line(wrapper)
                 pass
         f.close()
         sock.close()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="requires a Unix terminal and SIGHUP")
+def test_sighup_drains_engine_when_stderr_terminal_closes(tmp_path):
+    if signal.getsignal(signal.SIGHUP) == signal.SIG_IGN:
+        pytest.skip("wrapper preserves inherited SIGHUP ignore")
+
+    port = _free_port()
+    _write_engines_json(tmp_path, _fake_engine_path())
+    master, slave = os.openpty()
+    with os.fdopen(master, "rb") as terminal, os.fdopen(slave, "wb") as stderr:
+        with _start_wrapper(tmp_path, port, None, stderr=stderr) as proc:
+            stderr.close()
+            try:
+                _wait_port(port)
+                sock, f = _run_and_wait_usiok(port)
+                with sock, f:
+                    terminal.close()
+                    proc.send_signal(signal.SIGHUP)
+                    assert proc.wait(timeout=5) == 0
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+
+    assert "quit" in (tmp_path / "engine.log").read_text().splitlines()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="requires a Unix FIFO and SIGTERM")
+@pytest.mark.parametrize("command", [b"list\n", b"run test-engine\n"])
+def test_shutdown_drains_engine_while_registry_read_is_blocked(wrapper, tmp_path, command):
+    port = wrapper["port"]
+    sock, f = _run_and_wait_usiok(port)
+    with sock, f, _connect(port) as blocked:
+        registry = tmp_path / "engines.json"
+        registry.unlink()
+        os.mkfifo(registry)
+        blocked.sendall(command)
+
+        # Opening the writer confirms that the wrapper has opened the reader.
+        deadline = time.monotonic() + 5
+        while True:
+            try:
+                writer = os.open(registry, os.O_WRONLY | os.O_NONBLOCK)
+                break
+            except OSError as error:
+                if error.errno != errno.ENXIO or time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.01)
+
+        # Leave the read pending until after the wrapper process exits.
+        with os.fdopen(writer, "wb"):
+            proc = wrapper["process"]
+            proc.terminate()
+            assert proc.wait(timeout=5) == 0
+
+    assert "quit" in wrapper["log"].read_text().splitlines()
