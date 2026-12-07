@@ -76,7 +76,7 @@ def _wait_port(port, timeout=10.0, host="127.0.0.1"):
     raise TimeoutError(f"wrapper did not listen on {port}")
 
 
-def _write_engines_json(tmp: Path, engine_path: Path):
+def _write_engines_json(tmp: Path, engine_path: Path | str):
     engines = [
         {
             "id": "test-engine",
@@ -285,6 +285,20 @@ def test_unknown_engine_returns_wrapper_error(wrapper):
     line = _readline(f, "no error for unknown engine")
     assert line.startswith("WRAPPER_ERROR:")
     sock.close()
+
+
+@pytest.mark.parametrize(
+    ("engine_path", "message"),
+    [
+        ("", "Engine path configuration error."),
+        ("missing-engine.exe", "Engine executable not found."),
+    ],
+)
+def test_run_reports_engine_path_errors(wrapper, tmp_path, engine_path, message):
+    _write_engines_json(tmp_path, engine_path)
+    with _connect(wrapper["port"]) as sock, sock.makefile("r", encoding="utf-8", newline="\n") as f:
+        sock.sendall(b"run test-engine\n")
+        assert _readline(f) == f"WRAPPER_ERROR: {message}\n"
 
 
 def _rejected_start(tmp_path, *, env_values=None, args=()):
