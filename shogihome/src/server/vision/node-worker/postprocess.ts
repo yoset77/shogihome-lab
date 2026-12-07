@@ -74,13 +74,19 @@ interface ScoredCell {
   candidates: CellCandidate[];
 }
 
+interface RankedPositionCandidate {
+  recognized: RecognizedCell[][];
+  confidence: number;
+  score: number;
+  warnings: BoardRankingWarning[];
+}
+
 export const assemblePosition = (
-  recognized: RecognizedCell[][],
+  candidates: readonly RankedPositionCandidate[],
   turn: "black" | "white",
   upstreamWarnings: VisionWarning[],
   handCounts: Record<string, number> | null,
 ): VisionResponse => {
-  const candidates = buildPositionCandidates(recognized, PIECE_LIMITS);
   const best = candidates[0];
   const inventoryWarnings = validateCombinedPieceCounts(best.recognized, handCounts);
   const totalWarnings = validateTotalPieces(best.recognized, handCounts);
@@ -118,15 +124,9 @@ export const assemblePosition = (
   };
 };
 
-const buildPositionCandidates = (
+export const rankPositionCandidates = (
   recognized: RecognizedCell[][],
-  pieceLimits: Record<string, number>,
-): Array<{
-  recognized: RecognizedCell[][];
-  confidence: number;
-  score: number;
-  warnings: BoardRankingWarning[];
-}> => {
+): RankedPositionCandidate[] => {
   const cellOptions = precomputeScoredCells(recognized);
   let beams: BeamState[] = [
     { logLikelihood: 0, tail: null, baseCounts: new Uint8Array(PIECE_BASES.length) },
@@ -136,26 +136,21 @@ const buildPositionCandidates = (
     const expanded: BeamState[] = [];
     for (const beam of beams) {
       for (const option of options) {
-        const next = appendConstrainedOption(beam, option, pieceLimits);
+        const next = appendConstrainedOption(beam, option, PIECE_LIMITS);
         if (next) expanded.push(next);
       }
     }
     beams = expanded.sort((a, b) => b.logLikelihood - a.logLikelihood).slice(0, BEAM_WIDTH);
   }
 
-  const candidates: Array<{
-    recognized: RecognizedCell[][];
-    confidence: number;
-    score: number;
-    warnings: BoardRankingWarning[];
-  }> = [];
+  const candidates: RankedPositionCandidate[] = [];
   const seen = new Set<string>();
   for (const beam of beams) {
     const board = toBoardFromScored(cellsFromBeam(beam.tail));
     const boardSfen = buildBoardSfen(board);
     if (seen.has(boardSfen)) continue;
     seen.add(boardSfen);
-    const warnings = validateBoard(board, pieceLimits);
+    const warnings = validateBoard(board, PIECE_LIMITS);
     const confidence = scoreFromLogLikelihood(beam.logLikelihood);
     const score = penalizedScore(beam.logLikelihood, warnings);
     candidates.push({ recognized: board, confidence, score, warnings });

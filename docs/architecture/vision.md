@@ -40,6 +40,8 @@ HTTP境界は [`routes/vision.ts`](../../shogihome/src/server/routes/vision.ts)�
 
 [`node-worker/pipeline.ts`](../../shogihome/src/server/vision/node-worker/pipeline.ts) が盤面幾何処理、駒・持ち駒の推論、候補の組み立てを接続します。ONNX sessionは [`node-worker/session.ts`](../../shogihome/src/server/vision/node-worker/session.ts) が所有し、worker processの生存中は再利用します。推論や候補選択の細かな手順はworker実装に閉じ込めます。
 
+盤面認識の信頼度が低い場合は、同じ盤の四隅を使って左右90度の向きも評価します。回転後のスコアが元の向きより高く、信頼度または元の向きからのスコアの改善幅が基準を満たす候補があれば、その中で最もスコアの高い向きを採用します。持ち駒は採用した盤の向きに沿って認識します。この画像の向き補正は、Serverの視点変換より前に行います。
+
 ## Validation
 
 Model出力を信頼せず、境界ごとに検証します。
