@@ -727,6 +727,7 @@ export const ja: Texts = {
   overwriteUploadConflicts: (names: string) =>
     `同名のファイルが存在します。上書きしますか？\n${names}`,
   serverInternalError: "サーバー内部でエラーが発生しました。",
+  serverAnalysisDatabaseUnavailable: "解析データベースを利用できません。",
   serverInvalidJsonBody: "リクエストには有効なJSONオブジェクトを指定してください。",
   invalidJKFStructure: "JKFのデータ構造が不正です。",
   jkfImportLimit: "JKFのサイズ、指し手数、分岐数、または深さが読み込み上限を超えています。",

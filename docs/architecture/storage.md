@@ -29,6 +29,7 @@ Server data rootは [`src/node/proc/path.ts`](../../shogihome/src/node/proc/path
 - Position hashは検索indexであり、identityの唯一の根拠ではありません。正規化SFENも比較します。
 - 競合する解析結果の優先規則はDB implementationとテストを正本とします。
 - Analysis DBはkifu indexとは独立しており、一方を他方から再構築しません。
+- 検索・管理APIでは、DBの初期化や処理の失敗を、正常な空結果や操作成功と区別します。
 
 ### Kifu Index
 

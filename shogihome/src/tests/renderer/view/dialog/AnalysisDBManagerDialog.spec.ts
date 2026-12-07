@@ -18,6 +18,7 @@ describe("AnalysisDBManagerDialog", () => {
     useConfirmationStore().cancel();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+    error.mockClear();
   });
 
   it("shows a database-wide message when no analysis results are saved", async () => {
@@ -29,6 +30,21 @@ describe("AnalysisDBManagerDialog", () => {
       await flushPromises();
       expect(wrapper.get(".no-data").text()).toBe(t.noSavedAnalysisResults);
       expect(wrapper.text()).not.toContain(t.noDataInAnalysisDB);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it("shows a failed stats request separately from a database with no results", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("unavailable", { status: 503 })));
+    const wrapper = mount(AnalysisDBManagerDialog, {
+      global: { stubs: { DialogFrame: { template: "<div><slot /></div>" }, Icon: true } },
+    });
+    try {
+      await flushPromises();
+      expect(wrapper.get(".no-data").text()).toBe(t.serverAnalysisDatabaseUnavailable);
+      expect(wrapper.text()).not.toContain(t.noSavedAnalysisResults);
+      expect(error).toHaveBeenCalledOnce();
     } finally {
       wrapper.unmount();
     }

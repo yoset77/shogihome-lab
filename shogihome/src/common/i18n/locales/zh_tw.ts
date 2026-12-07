@@ -715,6 +715,7 @@ export const zh_tw: Texts = {
   nFilesUploaded: (n: number) => `已上傳 ${n} 個檔案。`,
   overwriteUploadConflicts: (names: string) => `已有同名檔案。是否覆寫？\n${names}`,
   serverInternalError: "伺服器內部錯誤。",
+  serverAnalysisDatabaseUnavailable: "無法使用分析資料庫。",
   serverInvalidJsonBody: "請求內容必須是有效的 JSON 物件。",
   invalidJKFStructure: "JKF 資料結構無效。",
   jkfImportLimit: "JKF 大小、步數、分支數或深度超過匯入上限。",

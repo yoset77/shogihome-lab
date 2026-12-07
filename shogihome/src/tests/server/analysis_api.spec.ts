@@ -3,6 +3,7 @@ import { requestApp } from "./honoRequest";
 import fs from "node:fs";
 import path from "node:path";
 import { KIFU_DIR } from "@/server/config";
+import { t } from "@/common/i18n";
 
 const SERVER_PORT = vi.hoisted(() => {
   return 8200 + Math.floor(Math.random() * 100);
@@ -21,12 +22,14 @@ const tempKifuDir = await vi.hoisted(async () => {
 const sqliteMock = vi.hoisted(() => ({
   initDatabase: vi.fn(),
   saveAnalysisResults: vi.fn(),
-  getAnalysisResults: vi.fn(() => [] as unknown[]),
+  getAnalysisResults: vi.fn<typeof import("@/server/database/sqlite").getAnalysisResults>(() => []),
   getAnalysisDBStats: vi.fn(() => [] as unknown[]),
   deleteAnalysisResultsByEngine: vi.fn(),
   cleanupAnalysisResults: vi.fn(),
   deleteAnalysisResult: vi.fn(),
-  exportAnalysisResultsByEngine: vi.fn(function* () {
+  exportAnalysisResultsByEngine: vi.fn<
+    typeof import("@/server/database/sqlite").exportAnalysisResultsByEngine
+  >(function* () {
     yield "#YANEURAOU-DB2016 1.00\n";
   }),
   getMigrationSummary: vi.fn(() => [] as unknown[]),
@@ -50,6 +53,34 @@ describe("Analysis DB API error handling", () => {
     sqliteMock.getAnalysisDBStats.mockReturnValue([]);
     sqliteMock.deleteAnalysisResultsByEngine.mockImplementation(() => undefined);
     sqliteMock.cleanupAnalysisResults.mockImplementation(() => undefined);
+  });
+
+  it("distinguishes an empty search from a database query failure", async () => {
+    const empty = await requestApp(app, "GET", "/api/analysis?sfen=startpos", { host });
+    expect(empty.status).toBe(200);
+    expect(empty.body).toEqual([]);
+
+    sqliteMock.getAnalysisResults.mockImplementationOnce(() => {
+      throw new Error("internal SQL failure");
+    });
+    const failed = await requestApp(app, "GET", "/api/analysis?sfen=startpos", { host });
+    expect(failed.status).toBe(500);
+    expect(failed.textBody).toBe(t.serverInternalError);
+  });
+
+  it("reports an unavailable database through search and migration execution", async () => {
+    const database = await vi.importActual<typeof import("@/server/database/sqlite")>(
+      "@/server/database/sqlite",
+    );
+    sqliteMock.getAnalysisResults.mockImplementationOnce(database.getAnalysisResults);
+    sqliteMock.executeMigration.mockImplementationOnce(database.executeMigration);
+
+    const search = await requestApp(app, "GET", "/api/analysis?sfen=startpos", { host });
+    const migration = await requestApp(app, "POST", "/api/analysis/migrate/execute", { host });
+    for (const response of [search, migration]) {
+      expect(response.status).toBe(503);
+      expect(response.textBody).toBe(t.serverAnalysisDatabaseUnavailable);
+    }
   });
 
   it("should return 500 when stats retrieval fails", async () => {
@@ -200,6 +231,31 @@ describe("Analysis DB API error handling", () => {
     expect(sqliteMock.exportAnalysisResultsByEngine).toHaveBeenCalledWith(1);
   });
 
+  it("reports an unavailable database without replacing an existing export", async () => {
+    const database = await vi.importActual<typeof import("@/server/database/sqlite")>(
+      "@/server/database/sqlite",
+    );
+    sqliteMock.exportAnalysisResultsByEngine.mockImplementationOnce(
+      database.exportAnalysisResultsByEngine,
+    );
+    const filename = "unavailable-db-export.db";
+    const target = path.join(tempKifuDir, filename);
+    fs.writeFileSync(target, "original");
+    try {
+      const filesBeforeExport = fs.readdirSync(tempKifuDir).sort();
+      const response = await requestApp(app, "POST", "/api/analysis/export", {
+        host,
+        json: { engineId: 1, filename, overwrite: true },
+      });
+      expect(response.status).toBe(503);
+      expect(response.textBody).toBe(t.serverAnalysisDatabaseUnavailable);
+      expect(fs.readFileSync(target, "utf8")).toBe("original");
+      expect(fs.readdirSync(tempKifuDir).sort()).toEqual(filesBeforeExport);
+    } finally {
+      fs.rmSync(target, { force: true });
+    }
+  });
+
   it("keeps the old analysis export if generation fails", async () => {
     const filename = "atomic-export-regression.db";
     const target = path.join(KIFU_DIR!, filename);
@@ -301,6 +357,6 @@ describe("Analysis DB API error handling", () => {
     const response = await requestApp(app, "POST", "/api/analysis/migrate/execute", { host });
 
     expect(response.status).toBe(500);
-    expect(response.textBody).toContain("Migration failed");
+    expect(response.textBody).toBe(t.serverInternalError);
   });
 });

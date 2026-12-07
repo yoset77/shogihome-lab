@@ -43,11 +43,7 @@ export const analysisRoutes = new Hono<AppEnv>()
         return c.json([]);
       }
 
-      console.log(`Analysis DB Query: sfen=${sfen} hash=${parsed.hash}`);
-
-      const results = getAnalysisResults(parsed.hash, parsed.sfen);
-      console.log(`Analysis DB Results: found ${results.length} records`);
-      return c.json(results);
+      return c.json(getAnalysisResults(parsed.hash, parsed.sfen));
     },
   )
 
@@ -176,11 +172,6 @@ export const analysisRoutes = new Hono<AppEnv>()
         nameMapping.set(config.analysisDBGroupId, config.analysisDBGroupName || config.name);
       }
     }
-    try {
-      executeMigration(keyMapping, nameMapping);
-      return c.text("ok");
-    } catch (e) {
-      console.error("Migration failed:", e);
-      return sendError(c, 500, "Migration failed");
-    }
+    executeMigration(keyMapping, nameMapping);
+    return c.text("ok");
   });

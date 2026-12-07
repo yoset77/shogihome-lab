@@ -735,6 +735,7 @@ export const en: Texts = {
   overwriteUploadConflicts: (names: string) =>
     `Files with the same names already exist. Overwrite them?\n${names}`,
   serverInternalError: "Internal Server Error",
+  serverAnalysisDatabaseUnavailable: "The analysis database is unavailable.",
   serverInvalidJsonBody: "The request body must be a valid JSON object",
   invalidJKFStructure: "Invalid JKF data structure.",
   jkfImportLimit: "JKF size, move count, fork count, or depth exceeds the import limit.",
