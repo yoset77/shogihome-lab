@@ -5,6 +5,15 @@
 
 use std::collections::HashMap;
 
+// Match the server's BIND_ADDRESS fallback in config.ts.
+pub(crate) const DEFAULT_SERVER_BIND: &str = "127.0.0.1";
+
+pub(crate) fn server_bind(value: Option<&str>) -> &str {
+    value
+        .filter(|bind| !bind.is_empty())
+        .unwrap_or(DEFAULT_SERVER_BIND)
+}
+
 #[derive(Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AccessUrls {
@@ -42,7 +51,7 @@ pub fn access_urls_from_env_with(
             .or_else(|| file.get(key))
             .map(String::as_str)
     };
-    let bind = value("BIND_ADDRESS").unwrap_or("0.0.0.0");
+    let bind = server_bind(value("BIND_ADDRESS"));
     let port = value("PORT")
         .and_then(|v| v.trim().parse().ok())
         .unwrap_or(8140);
@@ -58,8 +67,8 @@ pub fn access_urls_from_env_with(
 }
 
 /// QR codes are for another device, never for the PC's loopback endpoint.
-/// Default mode (`strict == false`) always uses the LAN address. Strict mode
-/// only uses it when the LAN URL is explicitly listed in allowed origins;
+/// With a wildcard bind, default mode (`strict == false`) uses the LAN
+/// address. Strict mode uses it only when listed in allowed origins;
 /// otherwise no QR is shown and the UI explains the custom network setup
 /// (Python `customNetworkActive` parity).
 pub fn access_urls(
@@ -176,10 +185,13 @@ mod tests {
             ("", true),
         ] {
             for exported in [false, true] {
-                let file = HashMap::from([(
-                    "DISABLE_AUTO_ALLOWED_ORIGINS".into(),
-                    if exported { "true" } else { raw }.into(),
-                )]);
+                let file = HashMap::from([
+                    ("BIND_ADDRESS".into(), "0.0.0.0".into()),
+                    (
+                        "DISABLE_AUTO_ALLOWED_ORIGINS".into(),
+                        if exported { "true" } else { raw }.into(),
+                    ),
+                ]);
                 let parent = if exported {
                     HashMap::from([("DISABLE_AUTO_ALLOWED_ORIGINS".into(), raw.into())])
                 } else {
@@ -233,7 +245,7 @@ mod tests {
         let parent = HashMap::from([("port".into(), "9000".into())]);
         let urls = access_urls_from_env_with(&file, &parent, "192.168.1.10", true);
         assert_eq!(urls.url, "http://127.0.0.1:9000");
-        assert_eq!(urls.qr_url.as_deref(), Some("http://192.168.1.10:9000"));
+        assert!(urls.qr_url.is_none());
         let urls = access_urls_from_env_with(&file, &parent, "192.168.1.10", false);
         assert_eq!(urls.url, "http://127.0.0.1:8140");
     }

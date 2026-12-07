@@ -6,8 +6,6 @@ export interface PcUrlInfo {
   url: string;
   allowed: boolean;
   qrUrl: string | null | undefined;
-  bind?: string;
-  autoOrigins?: boolean;
 }
 
 export interface PcUrlDisplay {
@@ -19,8 +17,6 @@ export interface PcUrlDisplay {
    * or proxy setups it can be a LAN or proxy origin instead.
    */
   openUrl: string;
-  bind: string;
-  autoOrigins: boolean;
   hasQr: boolean;
   qrUrl: string | null;
   openDisabled: boolean;
@@ -32,8 +28,6 @@ export function resolvePcUrlDisplay(info: PcUrlInfo): PcUrlDisplay {
   return {
     displayedUrl: qrUrl ?? info.url,
     openUrl: info.url,
-    bind: info.bind ?? "0.0.0.0",
-    autoOrigins: info.autoOrigins ?? true,
     hasQr: !!qrUrl,
     qrUrl,
     openDisabled: !info.allowed,
@@ -72,8 +66,6 @@ export function clearedPcUrlDisplay(): PcUrlDisplay {
   return {
     displayedUrl: "",
     openUrl: "",
-    bind: "0.0.0.0",
-    autoOrigins: true,
     hasQr: false,
     qrUrl: null,
     openDisabled: true,

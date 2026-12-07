@@ -9,7 +9,13 @@ import QRCode from "qrcode";
 import { api } from "./api";
 import { detectLang, normalizeLang, storeLang, text, type Lang } from "./i18n";
 import { PcUrlSession } from "./pc-url-session";
-import { clearedPcUrlDisplay, isPcUrlClickable, resolvePcUrlDisplay, selectPcOpenTarget } from "./pc-url-view";
+import {
+  clearedPcUrlDisplay,
+  isPcUrlClickable,
+  resolvePcUrlDisplay,
+  selectPcOpenTarget,
+  type PcUrlDisplay,
+} from "./pc-url-view";
 import { startAfterMigration, type MigrationStatus } from "./startup";
 
 export function initDashboard(): void {
@@ -36,7 +42,7 @@ export function initDashboard(): void {
     if (lastUpdate) $("updateLabel").textContent = text("latestVersionReleased", lang, lastUpdate.version);
     // Re-render the custom-network notice so a language switch applies
     // even without refetching (Python setup_info_panel parity).
-    if (lastNetwork && !lastNetwork.hasQr) renderCustomNetwork(lastNetwork.bind, lastNetwork.autoOrigins);
+    if (lastNetwork) renderCustomNetwork(lastNetwork.bind, lastNetwork.autoOrigins);
   }
 
   async function setLang(next: Lang): Promise<void> {
@@ -80,12 +86,13 @@ export function initDashboard(): void {
   // Without a QR (127.0.0.1 bind, strict origins, ...), show the Python
   // parity notice instead of leaving a blank space.
   let openTargetUrl = "";
-  let lastNetwork: { bind: string; autoOrigins: boolean; hasQr: boolean } | null = null;
+  let lastNetwork: { bind: string; autoOrigins: boolean } | null = null;
   // Generation guard: `getPcUrl` + QR rendering is async, so a slow older
   // refresh must never overwrite a newer one (e.g. rapid restart clicks or
   // a `launcher-status` event racing a manual refresh).
   const pcUrlSession = new PcUrlSession();
   function renderCustomNetwork(bind: string, autoOrigins: boolean): void {
+    lastNetwork = { bind, autoOrigins };
     const box = $("customNetwork");
     box.hidden = false;
     $("customNetworkTitle").textContent = text("customNetworkActive", lang);
@@ -108,7 +115,6 @@ export function initDashboard(): void {
     const display = resolvePcUrlDisplay(info);
     applyPcUrlDisplay(display);
     if (display.qrUrl) {
-      $("customNetwork").hidden = true;
       // Keep the previous bitmap hidden until the new one is ready so a
       // slow encode never shows a mismatched QR next to the new URL.
       $<HTMLImageElement>("qrImg").hidden = true;
@@ -122,7 +128,7 @@ export function initDashboard(): void {
         const image = $<HTMLImageElement>("qrImg");
         image.removeAttribute("src");
         image.hidden = true;
-        renderCustomNetwork(display.bind, display.autoOrigins);
+        renderCustomNetwork(info.bind, info.autoOrigins);
         return;
       }
       if (!pcUrlSession.isCurrent(generation)) return;
@@ -130,24 +136,16 @@ export function initDashboard(): void {
       qrImg.src = dataUrl;
       qrImg.hidden = false;
     } else {
-      $<HTMLImageElement>("qrImg").removeAttribute("src");
-      $<HTMLImageElement>("qrImg").hidden = true;
-      renderCustomNetwork(display.bind, display.autoOrigins);
+      renderCustomNetwork(info.bind, info.autoOrigins);
     }
   }
 
   // Apply one generation's display state to the DOM (text, opener, button,
   // and QR visibility). The QR bitmap itself is set by the caller after
   // rendering so a slow encode cannot overwrite a newer generation.
-  function applyPcUrlDisplay(display: {
-    displayedUrl: string;
-    openUrl: string;
-    bind: string;
-    autoOrigins: boolean;
-    hasQr: boolean;
-    openDisabled: boolean;
-  }): void {
-    lastNetwork = { bind: display.bind, autoOrigins: display.autoOrigins, hasQr: display.hasQr };
+  function applyPcUrlDisplay(display: PcUrlDisplay): void {
+    lastNetwork = null;
+    $("customNetwork").hidden = true;
     openTargetUrl = isPcUrlClickable(display) ? display.openUrl : "";
     const pcUrlEl = $("pcUrl");
     pcUrlEl.textContent = display.displayedUrl;
@@ -163,7 +161,6 @@ export function initDashboard(): void {
     image.hidden = !display.hasQr;
     if (!display.hasQr) {
       image.removeAttribute("src");
-      $("customNetwork").hidden = false;
     }
   }
 

@@ -13,6 +13,7 @@ use std::path::Path;
 
 use crate::env_codec::{upsert_env_values, EnvValue};
 use crate::error::LauncherError;
+use crate::network::{server_bind, DEFAULT_SERVER_BIND};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingType {
@@ -59,7 +60,7 @@ const MIN_ACCESS_TOKEN_CHARS: usize = 32;
 
 pub const SETTINGS: &[Setting] = &[
     Setting { id: "PORT", keys: &[("PORT", EnvFile::Server)], setting_type: SettingType::Int, default_int: 8140, default_str: "", default_bool: false, section: SECTION_BASIC, min_value: Some(1), max_value: Some(65535), choices: &[], item_rule: None },
-    Setting { id: "BIND_ADDRESS", keys: &[("BIND_ADDRESS", EnvFile::Server)], setting_type: SettingType::Choice, default_int: 0, default_str: "0.0.0.0", default_bool: false, section: SECTION_BASIC, min_value: None, max_value: None, choices: &["0.0.0.0", "127.0.0.1"], item_rule: None },
+    Setting { id: "BIND_ADDRESS", keys: &[("BIND_ADDRESS", EnvFile::Server)], setting_type: SettingType::Choice, default_int: 0, default_str: DEFAULT_SERVER_BIND, default_bool: false, section: SECTION_BASIC, min_value: None, max_value: None, choices: &["0.0.0.0", DEFAULT_SERVER_BIND], item_rule: None },
     Setting { id: "ENGINE_CONNECTION_PROTECTION_TIMEOUT", keys: &[("ENGINE_CONNECTION_PROTECTION_TIMEOUT", EnvFile::Server)], setting_type: SettingType::Int, default_int: 60, default_str: "", default_bool: false, section: SECTION_BASIC, min_value: Some(1), max_value: Some(3600), choices: &[], item_rule: None },
     Setting { id: "LISTEN_PORT", keys: &[("LISTEN_PORT", EnvFile::Wrapper), ("REMOTE_ENGINE_PORT", EnvFile::Server)], setting_type: SettingType::Int, default_int: 4082, default_str: "", default_bool: false, section: SECTION_ENGINE, min_value: Some(1), max_value: Some(65535), choices: &[], item_rule: None },
     Setting { id: "ENGINE_HIGH_QOS", keys: &[("ENGINE_HIGH_QOS", EnvFile::Wrapper)], setting_type: SettingType::Bool, default_int: 0, default_str: "", default_bool: false, section: SECTION_ENGINE, min_value: None, max_value: None, choices: &[], item_rule: None },
@@ -190,9 +191,11 @@ fn load_settings_from_maps(
                 SettingType::Int => EnvValue::Int(setting.default_int),
                 _ => EnvValue::Str(setting.default_str.to_string()),
             };
-            let raw = match map.and_then(|m| m.get(*key)) {
-                Some(v) => load_env_value_from_raw(v, &default),
-                None => default,
+            let value = map.and_then(|m| m.get(*key)).map(String::as_str);
+            let raw = match (*key, value) {
+                ("BIND_ADDRESS", value) => EnvValue::Str(server_bind(value).to_string()),
+                (_, Some(v)) => load_env_value_from_raw(v, &default),
+                (_, None) => default,
             };
             seen.push(formatted_raw(&raw));
             // First mapping wins. Compare the mapping index, not the key
@@ -413,10 +416,14 @@ pub fn save_with_program(
     let mut server_updates = HashMap::new();
     let mut wrapper_updates = HashMap::new();
     for setting in SETTINGS {
-        let value = values
-            .get(setting.id)
-            .cloned()
-            .unwrap_or_else(|| setting_default(setting));
+        // An omitted bind in a partial save must preserve the listener setting.
+        let submitted = values.get(setting.id);
+        let value = match setting.id {
+            "BIND_ADDRESS" => submitted.or_else(|| current.get(setting.id)),
+            _ => submitted,
+        }
+        .cloned()
+        .unwrap_or_else(|| setting_default(setting));
         let formatted = format_value(setting, &value);
         for (key, kind) in setting.keys {
             match kind {
@@ -622,14 +629,14 @@ mod tests {
     }
 
     #[test]
-    fn defaults_match_python_schema() {
+    fn defaults_match_server_settings() {
         let (base, paths) = dirs("set-def");
         let (values, mismatches) = load_settings(&paths);
         assert!(mismatches.is_empty());
         assert_eq!(values["PORT"], SettingValue::Text("8140".to_string()));
         assert_eq!(
             values["BIND_ADDRESS"],
-            SettingValue::Text("0.0.0.0".to_string())
+            SettingValue::Text("127.0.0.1".to_string())
         );
         assert_eq!(
             values["LISTEN_PORT"],
