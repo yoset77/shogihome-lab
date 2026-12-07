@@ -122,7 +122,13 @@ impl SyncChild {
     }
 
     pub fn try_wait(&mut self) -> io::Result<Option<std::process::ExitStatus>> {
-        self.inner.try_wait()
+        let status = self.inner.try_wait()?;
+        #[cfg(windows)]
+        if status.is_none() {
+            // The Job is polled above; report leader exit even with live descendants.
+            return self.inner.inner_mut().try_wait();
+        }
+        Ok(status)
     }
 
     pub fn wait(&mut self) -> io::Result<std::process::ExitStatus> {
@@ -327,7 +333,13 @@ impl AsyncChild {
     }
 
     pub fn try_wait(&mut self) -> io::Result<Option<std::process::ExitStatus>> {
-        self.inner.try_wait()
+        let status = self.inner.try_wait()?;
+        #[cfg(windows)]
+        if status.is_none() {
+            // The Job is polled above; report leader exit even with live descendants.
+            return self.inner.inner_mut().try_wait();
+        }
+        Ok(status)
     }
 
     pub async fn wait(&mut self) -> io::Result<std::process::ExitStatus> {
@@ -427,6 +439,35 @@ mod tests {
         child.kill().expect("kill must succeed");
         let status = child.wait().expect("wait must succeed");
         assert!(!status.success());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn sync_try_wait_observes_exited_leader_with_a_live_descendant() {
+        use std::time::{Duration, Instant};
+
+        let mut command = std::process::Command::new("python");
+        command
+            .args([
+                "-c",
+                "import subprocess, sys; subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])",
+            ])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        let mut child = spawn_sync(command).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                assert!(status.success());
+                break;
+            }
+            assert!(Instant::now() < deadline, "leader exit was not reported");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        child
+            .kill()
+            .expect("the Job remains owned after leader exit");
     }
 
     #[cfg(all(windows, feature = "async"))]

@@ -222,12 +222,15 @@ pub fn validate_bind_auth(address: IpAddr, auth_enabled: bool) -> Result<(), Str
 /// Minimal logger shim: the wrapper logs to stderr without a logging
 /// dependency to keep the dependency list small.
 pub mod log {
+    use std::io::{self, Write};
+
+    // The terminal may already be gone when SIGHUP arrives.
     pub fn info(msg: &str) {
-        eprintln!("[{}] {msg}", timestamp());
+        let _ = writeln!(io::stderr().lock(), "[{}] {msg}", timestamp());
     }
 
     pub fn warn_compat(msg: &str) {
-        eprintln!("[{}] WARN {msg}", timestamp());
+        let _ = writeln!(io::stderr().lock(), "[{}] WARN {msg}", timestamp());
     }
 
     fn timestamp() -> String {

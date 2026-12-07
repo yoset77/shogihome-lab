@@ -20,7 +20,7 @@ serde_json = { version = "1", features = ["preserve_order"] }
 shogihome-env-file = { path = "../env-file" }
 shogihome-process = { path = "../process", features = ["async"] }
 
-[target.'cfg(unix)'.dev-dependencies]
+[target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
 [dev-dependencies]

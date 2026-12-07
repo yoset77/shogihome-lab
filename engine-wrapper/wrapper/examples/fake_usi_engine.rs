@@ -5,6 +5,8 @@
 //! - `usi` -> `id name fake-engine`, `usiok`
 //! - `isready` -> `readyok`
 //! - `test_cp932` -> one raw CP932-encoded line (Japanese), then `test_cp932_ok`
+//! - `test_long_stdout` -> lines at and beyond the relay's output limit
+//! - `test_long_stderr_exit` -> an oversized unterminated stderr line, then exit
 //! - `test_environment` -> JSON snapshot of selected test environment values
 //! - `test_background_exit` -> spawn a 60s sleeper (inheriting stdio),
 //!   print `info string helper_pid <pid>`, write `bestmove resign`
@@ -67,6 +69,19 @@ fn main() {
                 out.flush().unwrap();
                 out.write_all(b"test_cp932_ok\n").unwrap();
                 out.flush().unwrap();
+            }
+            "test_long_stdout" => {
+                out.write_all(&vec![b'x'; 1024 * 1024 - 1]).unwrap();
+                out.write_all(b"\nreadyok\n").unwrap();
+                out.write_all(&vec![b'x'; 1024 * 1024 + 1]).unwrap();
+                out.write_all(b"\nusiok\n").unwrap();
+                out.flush().unwrap();
+            }
+            "test_long_stderr_exit" => {
+                let mut err = std::io::stderr().lock();
+                err.write_all(&vec![b'x'; 1024 * 1024 + 1]).unwrap();
+                err.flush().unwrap();
+                return;
             }
             "test_environment" => {
                 let environment = serde_json::json!({
