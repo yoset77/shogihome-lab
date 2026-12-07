@@ -2,6 +2,8 @@ import { DatabaseSync, type StatementSync } from "node:sqlite";
 import path from "node:path";
 import fs from "node:fs";
 import { isUSIPVEnd, ScoreBound, USIInfoCommand } from "@/common/game/usi";
+import { t } from "@/common/i18n";
+import { HttpError } from "@/server/errors";
 
 let db: DatabaseSync | null = null;
 let insertPositionStmt: StatementSync | null = null;
@@ -123,14 +125,11 @@ export function initDatabase(dataDir: string) {
     `);
   } catch (e) {
     console.error("Failed to initialize analysis database:", e);
-    insertPositionStmt = null;
-    getPositionStmt = null;
-    insertEngineStmt = null;
-    updateEngineStmt = null;
-    getEngineStmt = null;
-    upsertResultStmt = null;
-    deleteResultStmt = null;
-    db = null;
+    try {
+      closeDatabase();
+    } catch (closeError) {
+      console.error("Failed to close analysis database:", closeError);
+    }
   }
 }
 
@@ -142,10 +141,16 @@ export function closeDatabase() {
   getEngineStmt = null;
   upsertResultStmt = null;
   deleteResultStmt = null;
-  if (db) {
-    db.close();
-    db = null;
+  const conn = db;
+  db = null;
+  conn?.close();
+}
+
+function requireDatabase(): DatabaseSync {
+  if (!db) {
+    throw new HttpError(503, t.serverAnalysisDatabaseUnavailable);
   }
+  return db;
 }
 
 export function saveAnalysisResults(
@@ -255,42 +260,33 @@ export interface DBAnalysisResult {
 }
 
 export function getAnalysisResults(sfenHash: bigint, sfen: string): DBAnalysisResult[] {
-  if (!db) return [];
-  const conn = db;
+  const stmt = requireDatabase().prepare(`
+    SELECT
+      e.id as engine_id,
+      e.name as engine_name,
+      r.multipv,
+      r.depth,
+      r.seldepth,
+      r.nodes,
+      r.score_cp,
+      r.score_mate,
+      r.score_bound,
+      r.pv,
+      r.updated_at
+    FROM analysis_results r
+    JOIN engines e ON r.engine_id = e.id
+    JOIN positions p ON r.position_id = p.id
+    WHERE p.sfen_hash = ? AND p.sfen = ?
+    ORDER BY
+      r.multipv ASC,
+      r.depth DESC,
+      (r.score_mate IS NOT NULL) DESC,
+      ABS(r.score_mate) ASC,
+      r.score_cp DESC,
+      r.updated_at DESC
+  `);
 
-  try {
-    const stmt = conn.prepare(`
-      SELECT
-        e.id as engine_id,
-        e.name as engine_name,
-        r.multipv,
-        r.depth,
-        r.seldepth,
-        r.nodes,
-        r.score_cp,
-        r.score_mate,
-        r.score_bound,
-        r.pv,
-        r.updated_at
-      FROM analysis_results r
-      JOIN engines e ON r.engine_id = e.id
-      JOIN positions p ON r.position_id = p.id
-      WHERE p.sfen_hash = ? AND p.sfen = ?
-      ORDER BY
-        r.multipv ASC,
-        r.depth DESC,
-        (r.score_mate IS NOT NULL) DESC,
-        ABS(r.score_mate) ASC,
-        r.score_cp DESC,
-        r.updated_at DESC
-    `);
-
-    // BigInt と 文字列の両方を渡す。
-    return stmt.all(sfenHash, sfen) as unknown as DBAnalysisResult[];
-  } catch (e) {
-    console.error("Failed to get analysis results from DB:", e);
-    return [];
-  }
+  return stmt.all(sfenHash, sfen) as unknown as DBAnalysisResult[];
 }
 
 export interface DBEngineStats {
@@ -304,9 +300,9 @@ export interface DBEngineStats {
 }
 
 export function getAnalysisDBStats(): DBEngineStats[] {
-  if (!db) return [];
+  const conn = requireDatabase();
   try {
-    const stmt = db.prepare(`
+    const stmt = conn.prepare(`
       SELECT
         e.id,
         e.engine_key,
@@ -329,25 +325,25 @@ export function getAnalysisDBStats(): DBEngineStats[] {
 }
 
 export function deleteAnalysisResultsByEngine(engineId: number): void {
-  if (!db) return;
+  const conn = requireDatabase();
   try {
-    db.exec("BEGIN IMMEDIATE");
-    const stmt = db.prepare("DELETE FROM analysis_results WHERE engine_id = ?");
+    conn.exec("BEGIN IMMEDIATE");
+    const stmt = conn.prepare("DELETE FROM analysis_results WHERE engine_id = ?");
     stmt.run(engineId);
     // 参照されなくなった局面データをクリーンアップ
-    db.exec(`
+    conn.exec(`
       DELETE FROM positions
       WHERE NOT EXISTS (SELECT 1 FROM analysis_results WHERE analysis_results.position_id = positions.id)
     `);
     // 参照されなくなったエンジンデータをクリーンアップ
-    db.exec(`
+    conn.exec(`
       DELETE FROM engines
       WHERE NOT EXISTS (SELECT 1 FROM analysis_results WHERE analysis_results.engine_id = engines.id)
     `);
-    db.exec("COMMIT");
+    conn.exec("COMMIT");
   } catch (e) {
     try {
-      db?.exec("ROLLBACK");
+      conn.exec("ROLLBACK");
     } catch {
       /* ignore */
     }
@@ -357,25 +353,25 @@ export function deleteAnalysisResultsByEngine(engineId: number): void {
 }
 
 export function cleanupAnalysisResults(minDepth: number): void {
-  if (!db) return;
+  const conn = requireDatabase();
   try {
-    db.exec("BEGIN IMMEDIATE");
-    const stmt = db.prepare("DELETE FROM analysis_results WHERE depth < ?");
+    conn.exec("BEGIN IMMEDIATE");
+    const stmt = conn.prepare("DELETE FROM analysis_results WHERE depth < ?");
     stmt.run(minDepth);
     // 参照されなくなった局面データをクリーンアップ
-    db.exec(`
+    conn.exec(`
       DELETE FROM positions
       WHERE NOT EXISTS (SELECT 1 FROM analysis_results WHERE analysis_results.position_id = positions.id)
     `);
     // 参照されなくなったエンジンデータをクリーンアップ
-    db.exec(`
+    conn.exec(`
       DELETE FROM engines
       WHERE NOT EXISTS (SELECT 1 FROM analysis_results WHERE analysis_results.engine_id = engines.id)
     `);
-    db.exec("COMMIT");
+    conn.exec("COMMIT");
   } catch (e) {
     try {
-      db?.exec("ROLLBACK");
+      conn.exec("ROLLBACK");
     } catch {
       /* ignore */
     }
@@ -390,24 +386,27 @@ export function deleteAnalysisResult(
   engineId: number,
   multipv: number,
 ): void {
-  if (!db || !deleteResultStmt) return;
+  const conn = requireDatabase();
+  if (!deleteResultStmt) {
+    throw new Error("Analysis database delete statement is not initialized");
+  }
   try {
-    db.exec("BEGIN IMMEDIATE");
+    conn.exec("BEGIN IMMEDIATE");
     deleteResultStmt.run(sfenHash, sfen, engineId, multipv);
     // 参照されなくなった局面データをクリーンアップ
-    db.exec(`
+    conn.exec(`
       DELETE FROM positions
       WHERE NOT EXISTS (SELECT 1 FROM analysis_results WHERE analysis_results.position_id = positions.id)
     `);
     // 参照されなくなったエンジンデータをクリーンアップ
-    db.exec(`
+    conn.exec(`
       DELETE FROM engines
       WHERE NOT EXISTS (SELECT 1 FROM analysis_results WHERE analysis_results.engine_id = engines.id)
     `);
-    db.exec("COMMIT");
+    conn.exec("COMMIT");
   } catch (e) {
     try {
-      db?.exec("ROLLBACK");
+      conn.exec("ROLLBACK");
     } catch {
       /* ignore */
     }
@@ -417,11 +416,11 @@ export function deleteAnalysisResult(
 }
 
 export function* exportAnalysisResultsByEngine(engineId: number): Generator<string> {
-  if (!db) return;
+  const conn = requireDatabase();
 
   yield "#YANEURAOU-DB2016 1.00\n";
 
-  const stmt = db.prepare(`
+  const stmt = conn.prepare(`
     SELECT
       p.sfen,
       r.multipv,
@@ -482,10 +481,10 @@ export function getMigrationSummary(
   mapping: Map<string, string>,
   nameMapping: Map<string, string>,
 ): MigrationSummary[] {
-  if (!db) return [];
+  const conn = requireDatabase();
   const results: MigrationSummary[] = [];
   try {
-    const stmt = db.prepare(`
+    const stmt = conn.prepare(`
       SELECT
         e.engine_key,
         e.name,
@@ -510,21 +509,22 @@ export function getMigrationSummary(
     }
   } catch (e) {
     console.error("Failed to get migration summary:", e);
+    throw e;
   }
   return results;
 }
 
 export function executeMigration(mapping: Map<string, string>, nameMapping: Map<string, string>) {
-  if (!db) return;
+  const conn = requireDatabase();
   try {
-    db.exec("BEGIN IMMEDIATE");
+    conn.exec("BEGIN IMMEDIATE");
 
-    const getEngineIdStmt = db.prepare("SELECT id FROM engines WHERE engine_key = ?");
-    const insertEngineIgnoreStmt = db.prepare(
+    const getEngineIdStmt = conn.prepare("SELECT id FROM engines WHERE engine_key = ?");
+    const insertEngineIgnoreStmt = conn.prepare(
       "INSERT OR IGNORE INTO engines (engine_key, name) VALUES (?, ?)",
     );
-    const updateEngineNameStmt = db.prepare("UPDATE engines SET name = ? WHERE id = ?");
-    const migrateStmt = db.prepare(`
+    const updateEngineNameStmt = conn.prepare("UPDATE engines SET name = ? WHERE id = ?");
+    const migrateStmt = conn.prepare(`
       INSERT INTO analysis_results (
         position_id, engine_id, multipv, depth, seldepth, nodes,
         score_cp, score_mate, score_bound, pv, updated_at
@@ -549,7 +549,7 @@ export function executeMigration(mapping: Map<string, string>, nameMapping: Map<
              AND (excluded.score_cp IS NOT NULL OR excluded.score_mate IS NOT NULL)
              AND analysis_results.score_bound != 'exact')
     `);
-    const deleteSourceStmt = db.prepare("DELETE FROM analysis_results WHERE engine_id = ?");
+    const deleteSourceStmt = conn.prepare("DELETE FROM analysis_results WHERE engine_id = ?");
 
     for (const [sourceKey, targetKey] of mapping.entries()) {
       if (sourceKey === targetKey) continue;
@@ -576,19 +576,19 @@ export function executeMigration(mapping: Map<string, string>, nameMapping: Map<
     }
 
     // 6. 参照されなくなったエンジンと局面のクリーンアップ
-    db.exec(`
+    conn.exec(`
       DELETE FROM engines
       WHERE NOT EXISTS (SELECT 1 FROM analysis_results WHERE analysis_results.engine_id = engines.id)
     `);
-    db.exec(`
+    conn.exec(`
       DELETE FROM positions
       WHERE NOT EXISTS (SELECT 1 FROM analysis_results WHERE analysis_results.position_id = positions.id)
     `);
 
-    db.exec("COMMIT");
+    conn.exec("COMMIT");
   } catch (e) {
     try {
-      db?.exec("ROLLBACK");
+      conn.exec("ROLLBACK");
     } catch {
       /* ignore */
     }

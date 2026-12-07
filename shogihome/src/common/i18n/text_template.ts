@@ -687,6 +687,7 @@ export type Texts = {
   nFilesUploaded: (n: number) => string;
   overwriteUploadConflicts: (names: string) => string;
   serverInternalError: string;
+  serverAnalysisDatabaseUnavailable: string;
   serverInvalidJsonBody: string;
   invalidJKFStructure: string;
   jkfImportLimit: string;

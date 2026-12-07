@@ -728,6 +728,7 @@ export const vi: Texts = {
   overwriteUploadConflicts: (names: string) =>
     `Đã có tệp trùng tên. Bạn có muốn ghi đè không?\n${names}`,
   serverInternalError: "Lỗi máy chủ nội bộ.",
+  serverAnalysisDatabaseUnavailable: "Cơ sở dữ liệu phân tích không khả dụng.",
   serverInvalidJsonBody: "Nội dung yêu cầu phải là một đối tượng JSON hợp lệ.",
   invalidJKFStructure: "Cấu trúc dữ liệu JKF không hợp lệ.",
   jkfImportLimit: "Kích thước, số nước đi, số nhánh hoặc độ sâu JKF vượt giới hạn nhập.",

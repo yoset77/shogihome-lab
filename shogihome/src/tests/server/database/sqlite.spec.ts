@@ -4,9 +4,12 @@ import {
   saveAnalysisResults,
   getAnalysisResults,
   getAnalysisDBStats,
+  deleteAnalysisResult,
   deleteAnalysisResultsByEngine,
   cleanupAnalysisResults,
   exportAnalysisResultsByEngine,
+  getMigrationSummary,
+  executeMigration,
   closeDatabase,
 } from "@/server/database/sqlite";
 import { USIInfoCommand, USI_PV_ENDS } from "@/common/game/usi";
@@ -37,6 +40,40 @@ describe("server/database/sqlite", () => {
         // Windows file locking might still cause issues occasionally, safe to ignore during teardown
       }
     }
+  });
+
+  it("reports an initialization failure for every query and management operation", () => {
+    expect(getAnalysisResults(1n, "sfen")).toEqual([]);
+    closeDatabase();
+    const dbPath = path.join(testDataDir, "analysis.db");
+    fs.writeFileSync(dbPath, "not a database");
+    initDatabase(testDataDir);
+    for (const operation of [
+      () => getAnalysisResults(1n, "sfen"),
+      () => getAnalysisDBStats(),
+      () => deleteAnalysisResult(1n, "sfen", 1, 1),
+      () => deleteAnalysisResultsByEngine(1),
+      () => cleanupAnalysisResults(10),
+      () => exportAnalysisResultsByEngine(1).next(),
+      () => getMigrationSummary(new Map(), new Map()),
+      () => executeMigration(new Map(), new Map()),
+    ]) {
+      expect(operation).toThrow(expect.objectContaining({ status: 503 }));
+    }
+    fs.rmSync(dbPath);
+    initDatabase(testDataDir);
+    expect(getAnalysisResults(1n, "sfen")).toEqual([]);
+  });
+
+  it("propagates SQL errors while querying the initialized database", () => {
+    const conn = new DatabaseSync(path.join(testDataDir, "analysis.db"));
+    try {
+      conn.exec("DROP TABLE analysis_results");
+    } finally {
+      conn.close();
+    }
+    expect(() => getAnalysisResults(1n, "sfen")).toThrow("no such table");
+    expect(() => getMigrationSummary(new Map(), new Map())).toThrow("no such table");
   });
 
   it("should save analysis results and update when depth is higher", () => {

@@ -5,7 +5,10 @@
 
       <!-- Stats Area -->
       <div class="stats-area column">
-        <div v-if="stats.length === 0" class="no-data">
+        <div v-if="statsStatus === 'error'" class="no-data">
+          {{ t.serverAnalysisDatabaseUnavailable }}
+        </div>
+        <div v-else-if="statsStatus === 'loaded' && stats.length === 0" class="no-data">
           {{ t.noSavedAnalysisResults }}
         </div>
 
@@ -140,6 +143,7 @@ interface DBEngineStats {
 
 const store = useStore();
 const stats = ref<DBEngineStats[]>([]);
+const statsStatus = ref<"loading" | "loaded" | "error">("loading");
 const minDepth = ref(10);
 
 const fetchStats = async () => {
@@ -147,7 +151,10 @@ const fetchStats = async () => {
     stats.value = await parseJsonResponse<DBEngineStats[]>(
       await apiClient.api.analysis.stats.$get(),
     );
+    statsStatus.value = "loaded";
   } catch (e) {
+    stats.value = [];
+    statsStatus.value = "error";
     useErrorStore().add(e);
   }
 };
