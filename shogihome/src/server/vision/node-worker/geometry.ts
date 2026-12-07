@@ -40,6 +40,17 @@ export const letterboxImage = (
   };
 };
 
+export const toRgbNchw = (image: RawImage): Float32Array => {
+  const pixels = image.width * image.height;
+  const rgb = new Float32Array(3 * pixels);
+  for (let i = 0; i < pixels; i++) {
+    rgb[i] = image.data[i * 4] / 255;
+    rgb[pixels + i] = image.data[i * 4 + 1] / 255;
+    rgb[2 * pixels + i] = image.data[i * 4 + 2] / 255;
+  }
+  return rgb;
+};
+
 const resizeImageRaw = (image: RawImage, targetW: number, targetH: number): RawImage => {
   const srcW = image.width;
   const srcH = image.height;
