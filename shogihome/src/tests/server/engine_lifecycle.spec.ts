@@ -494,6 +494,27 @@ describe("engine transport lifetimes", () => {
     },
   );
 
+  it.each([
+    ["WRAPPER_ERROR: Engine executable not found.", "Engine executable not found."],
+    ["WRAPPER_ERROR: Engine path configuration error.", "Engine path configuration error."],
+    ["WRAPPER_ERROR: Failed to start engine process.", "Internal server error."],
+  ])("reports a safe startup error for %s", async (line, userMessage) => {
+    const { session, start, messages } = fixture;
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const engine = await start();
+    engine.socket.emit("connect");
+
+    engine.socket.emit("data", Buffer.from(`${line}\n`));
+
+    expect(messages().filter((message) => message.type === "error")).toEqual([
+      { type: "error", message: `error: ${userMessage}`, delay: 0 },
+    ]);
+    expect(engine.end).toHaveBeenCalledOnce();
+    engine.socket.emit("close");
+    expect(session.internalSnapshot.state).toBe(EngineState.STOPPED);
+    expect(resourceRegistry.groupSnapshot()[0].used).toBe(0);
+  });
+
   it.each(["readiness", "stop"])(
     "ignores a captured %s timeout without clearing the next engine's deadline",
     async (phase) => {

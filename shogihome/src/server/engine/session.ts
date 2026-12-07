@@ -557,7 +557,7 @@ export class EngineSession {
       if (message.includes("Engine executable not found")) {
         return "error: Engine executable not found.";
       }
-      if (message.includes("Engine path for type")) {
+      if (message.includes("Engine path configuration error")) {
         return "error: Engine path configuration error.";
       }
       return "error: Internal server error.";
