@@ -87,40 +87,37 @@ export const assemblePosition = (
   upstreamWarnings: VisionWarning[],
   handCounts: Record<string, number> | null,
 ): VisionResponse => {
-  const best = candidates[0];
-  const inventoryWarnings = validateCombinedPieceCounts(best.recognized, handCounts);
-  const totalWarnings = validateTotalPieces(best.recognized, handCounts);
-  const warnings: VisionWarning[] = [
-    ...upstreamWarnings,
-    ...best.warnings,
-    ...inventoryWarnings,
-    ...totalWarnings,
-  ];
+  const inventoryWarnings = candidates.map(({ recognized }) =>
+    validateCombinedPieceCounts(recognized, handCounts),
+  );
+  // Prefer the highest-ranked candidate that fits the combined inventory. If none
+  // fits, keep the original first choice and report the violation.
+  const bestIndex = Math.max(
+    0,
+    inventoryWarnings.findIndex((warnings) => warnings.length === 0),
+  );
+  const turnSfen = turn === "black" ? "b" : "w";
   const handSfen = handCounts ? buildHandSfen(handCounts) : "-";
-  const sfen = `${buildBoardSfen(best.recognized)} ${turn === "black" ? "b" : "w"} ${handSfen} 1`;
 
-  const candidateList: VisionCandidate[] = candidates.map((c) => {
-    const cInventory = validateCombinedPieceCounts(c.recognized, handCounts);
-    const cTotal = validateTotalPieces(c.recognized, handCounts);
-    const cWarnings: VisionWarning[] = [
+  const candidateList: VisionCandidate[] = candidates.map((candidate, index) => ({
+    sfen: `${buildBoardSfen(candidate.recognized)} ${turnSfen} ${handSfen} 1`,
+    score: candidate.score,
+    violations: [
       ...upstreamWarnings,
-      ...c.warnings,
-      ...cInventory,
-      ...cTotal,
-    ];
-    return {
-      sfen: `${buildBoardSfen(c.recognized)} ${turn === "black" ? "b" : "w"} ${handSfen} 1`,
-      score: c.score,
-      violations: cWarnings,
-    };
-  });
+      ...candidate.warnings,
+      ...inventoryWarnings[index],
+      ...validateTotalPieces(candidate.recognized, handCounts),
+    ],
+  }));
+  const [best] = candidateList.splice(bestIndex, 1);
+  candidateList.unshift(best);
 
   return {
     ok: true,
-    sfen,
-    confidence: best.confidence,
+    sfen: best.sfen,
+    confidence: candidates[bestIndex].confidence,
     candidates: candidateList,
-    warnings,
+    warnings: best.violations,
   };
 };
 
