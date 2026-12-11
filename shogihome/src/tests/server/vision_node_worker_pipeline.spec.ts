@@ -66,6 +66,18 @@ describe("Node vision worker board orientation", () => {
     expect(buildHandRegions).toHaveBeenCalledWith(image, corners);
   });
 
+  it("uses the detected hand pieces to rank the board before limiting the response", async () => {
+    const recognized = recognizedBoard("R", 0.95);
+    recognized[0][0].candidates = [{ piece: "B", confidence: 0.8 }];
+    vi.mocked(recognizeBoard).mockResolvedValueOnce(recognized);
+    vi.mocked(detectHandPieces).mockResolvedValueOnce({ black: { R: 1 }, white: { r: 1 } });
+
+    const result = await scanImage(options);
+
+    expect(result.sfen).toBe("B8/9/9/9/9/9/9/9/9 w Rr 1");
+    expect(result.candidates.map(({ sfen }) => sfen)).toEqual([result.sfen]);
+  });
+
   it("tries both quarter turns and recognizes hands using the winning orientation", async () => {
     vi.mocked(recognizeBoard)
       .mockResolvedValueOnce(recognizedBoard("B", 0.75))

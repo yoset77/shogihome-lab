@@ -25,13 +25,13 @@ describe("Node vision worker postprocess", () => {
     expect(response.sfen).toBe("9/9/9/9/9/9/9/9/L8 b - 1");
   });
 
-  it("does not remove strong board pieces because of a hand false positive", () => {
+  it("promotes the highest-ranked candidate within the combined piece limits", () => {
     const recognized = Array.from({ length: 9 }, () => Array.from({ length: 9 }, emptyCell));
     recognized[4][4] = {
-      piece: "R",
+      piece: "+r",
       confidence: 0.99,
       candidates: [
-        { piece: "R", confidence: 0.99 },
+        { piece: "+r", confidence: 0.99 },
         { piece: null, confidence: 0.01 },
       ],
     };
@@ -40,27 +40,47 @@ describe("Node vision worker postprocess", () => {
       confidence: 0.98,
       candidates: [
         { piece: "R", confidence: 0.98 },
+        { piece: "B", confidence: 0.6 },
         { piece: null, confidence: 0.02 },
       ],
     };
 
-    const response = assemblePosition(rankPositionCandidates(recognized), "black", [], { R: 1 });
+    const ranked = rankPositionCandidates(recognized);
+    const baseline = assemblePosition(ranked, "black", [], null);
+    const response = assemblePosition(ranked, "black", [], { R: 1 });
 
-    expect(response.sfen).toBe("9/9/9/9/4RR3/9/9/9/9 b R 1");
-    expect(response.warnings.some((warning) => warning.code === "PIECE_COUNT_INVALID")).toBe(true);
-    expect(response.candidates[0].sfen).toBe(response.sfen);
-    expect(
-      response.candidates[0].violations.some((warning) => warning.code === "PIECE_COUNT_INVALID"),
-    ).toBe(true);
+    expect(baseline.sfen).toBe("9/9/9/9/4+rR3/9/9/9/9 b - 1");
+    expect(response.sfen).toBe("9/9/9/9/4+rB3/9/9/9/9 b R 1");
+    expect(response.confidence).toBe(ranked[1].confidence);
+    expect(response.candidates.map(({ score }) => score)).toEqual(
+      [1, 0, 2, 3, 4].map((index) => ranked[index].score),
+    );
+    expect(response.candidates[0]).toMatchObject({
+      sfen: response.sfen,
+      violations: response.warnings,
+    });
+    expect(response.warnings.map(({ code }) => code)).toEqual(["TOTAL_PIECE_COUNT_INVALID"]);
+    expect(response.candidates[1].violations.map(({ code }) => code)).toContain(
+      "PIECE_COUNT_INVALID",
+    );
   });
 
-  it("warns when hand pieces alone exceed the physical inventory", () => {
+  it("keeps the original ranking when hand pieces alone exceed the physical inventory", () => {
     const recognized = Array.from({ length: 9 }, () => Array.from({ length: 9 }, emptyCell));
+    recognized[4][4] = {
+      piece: "B",
+      confidence: 0.99,
+      candidates: [{ piece: null, confidence: 0.01 }],
+    };
 
     const response = assemblePosition(rankPositionCandidates(recognized), "black", [], { R: 3 });
 
-    expect(response.sfen).toBe("9/9/9/9/9/9/9/9/9 b 3R 1");
-    expect(response.warnings.some((warning) => warning.code === "PIECE_COUNT_INVALID")).toBe(true);
+    expect(response.candidates.map(({ sfen }) => sfen)).toEqual([
+      "9/9/9/9/4B4/9/9/9/9 b 3R 1",
+      "9/9/9/9/9/9/9/9/9 b 3R 1",
+    ]);
+    expect(response.sfen).toBe(response.candidates[0].sfen);
+    expect(response.warnings.map(({ code }) => code)).toContain("PIECE_COUNT_INVALID");
   });
 
   it("keeps the board hard limit when cells do not provide empty candidates", () => {
