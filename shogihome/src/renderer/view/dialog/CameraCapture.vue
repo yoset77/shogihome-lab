@@ -10,7 +10,12 @@
         <button class="close-button" type="button" @click="onCancel">
           <Icon :icon="IconType.CLOSE" />
         </button>
-        <button class="shutter-button" type="button" :disabled="!ready" @click="onCapture" />
+        <button
+          class="shutter-button"
+          type="button"
+          :disabled="!ready || capturing"
+          @click="onCapture"
+        />
       </div>
     </template>
   </div>
@@ -31,6 +36,7 @@ const emit = defineEmits<{
 const videoRef = ref<HTMLVideoElement>();
 const stream = ref<MediaStream>();
 const ready = ref(false);
+const capturing = ref(false);
 const error = ref<string | undefined>();
 const errorMessage = ref("");
 let disposed = false;
@@ -59,9 +65,10 @@ onMounted(async () => {
 });
 
 const onCapture = async () => {
-  if (!videoRef.value) {
+  if (!videoRef.value || capturing.value) {
     return;
   }
+  capturing.value = true;
   try {
     const blob = await captureVideoFrame(videoRef.value);
     stop();
@@ -69,6 +76,8 @@ const onCapture = async () => {
   } catch (e) {
     error.value = String(e);
     errorMessage.value = t.cameraCaptureFailed;
+  } finally {
+    capturing.value = false;
   }
 };
 

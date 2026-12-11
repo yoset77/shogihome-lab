@@ -37,6 +37,33 @@ describe("renderer/helpers/image", () => {
     } as unknown as ImageBitmap;
   };
 
+  const createMockImageClass = (naturalWidth: number, naturalHeight: number) =>
+    class MockImage {
+      naturalWidth = naturalWidth;
+      naturalHeight = naturalHeight;
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      src = "";
+      constructor() {
+        setTimeout(() => {
+          this.onload?.();
+        }, 0);
+      }
+    } as unknown as typeof Image;
+
+  const createFailFirstCanvas = () => {
+    let calls = 0;
+    return {
+      width: 0,
+      height: 0,
+      getContext: vi.fn(() => mockCtx),
+      toBlob: vi.fn((callback: (blob: Blob | null) => void) => {
+        calls++;
+        callback(calls === 1 ? null : new Blob(["jpeg"], { type: "image/jpeg" }));
+      }),
+    };
+  };
+
   beforeEach(() => {
     vi.clearAllMocks();
     mockCtx.drawImage.mockClear();
@@ -97,35 +124,79 @@ describe("renderer/helpers/image", () => {
     mockCreateElement.mockRestore();
   });
 
-  it("resize path: uses createImageBitmap resize options for large images", async () => {
-    const originalCreateElement = document.createElement.bind(document);
-    const blob = new Blob(["jpeg"], { type: "image/jpeg" });
-    const fullBitmap = createMockBitmap(4032, 3024);
-    const resizedBitmap = createMockBitmap(1280, 960);
+  it.each([
+    { type: "image/jpeg", width: 4032, height: 3024, targetWidth: 1280, targetHeight: 960 },
+    { type: "image/png", width: 1600, height: 6827, targetWidth: 960, targetHeight: 4096 },
+  ])(
+    "decodes $type before resizing it to $targetWidth×$targetHeight",
+    async ({ type, width, height, targetWidth, targetHeight }) => {
+      const originalCreateElement = document.createElement.bind(document);
+      const blob = new Blob(["image"], { type });
+      const fullBitmap = createMockBitmap(width, height);
+      const resizedBitmap = createMockBitmap(targetWidth, targetHeight);
+      const createImageBitmapMock = vi
+        .fn()
+        .mockResolvedValueOnce(fullBitmap)
+        .mockResolvedValueOnce(resizedBitmap);
+      global.createImageBitmap = createImageBitmapMock;
+      const mockCreateElement = vi
+        .spyOn(document, "createElement")
+        .mockImplementation((tagName: string) => {
+          if (tagName === "canvas") {
+            return createMockCanvas();
+          }
+          return originalCreateElement(tagName);
+        });
 
-    global.createImageBitmap = vi.fn(
-      async (source: ImageBitmapSource, options?: ImageBitmapOptions) => {
-        if (source === blob) {
-          expect(options).toEqual({ imageOrientation: "from-image" });
-          return fullBitmap;
-        }
-        if (source === fullBitmap) {
-          expect(options).toEqual({
-            resizeWidth: 1280,
-            resizeHeight: 960,
-            resizeQuality: "medium",
-          });
-          return resizedBitmap;
-        }
-        throw new Error("unexpected createImageBitmap source");
-      },
-    ) as unknown as typeof createImageBitmap;
+      const result = await compressImageForVision(blob);
+
+      expect(createImageBitmapMock).toHaveBeenCalledTimes(2);
+      expect(createImageBitmapMock).toHaveBeenNthCalledWith(1, blob, {
+        imageOrientation: "from-image",
+      });
+      expect(createImageBitmapMock).toHaveBeenNthCalledWith(2, fullBitmap, {
+        resizeWidth: targetWidth,
+        resizeHeight: targetHeight,
+        resizeQuality: "medium",
+      });
+      expect(result.type).toBe("image/jpeg");
+      expect(mockCanvas.width).toBe(targetWidth);
+      expect(mockCanvas.height).toBe(targetHeight);
+      expect(mockCtx.imageSmoothingEnabled).toBe(true);
+      expect(mockCtx.imageSmoothingQuality).toBe("medium");
+      expect(mockCtx.drawImage).toHaveBeenCalledWith(
+        resizedBitmap,
+        0,
+        0,
+        targetWidth,
+        targetHeight,
+      );
+      expect(mockCanvas.toBlob).toHaveBeenCalledWith(expect.any(Function), "image/jpeg", 0.9);
+      expect(fullBitmap.close).toHaveBeenCalledTimes(1);
+      expect(vi.mocked(fullBitmap.close).mock.invocationCallOrder[0]).toBeLessThan(
+        mockCanvas.toBlob.mock.invocationCallOrder[0],
+      );
+      expect(resizedBitmap.close).toHaveBeenCalledTimes(1);
+
+      mockCreateElement.mockRestore();
+    },
+  );
+
+  it("falls back to Image when encoding the decoded bitmap fails", async () => {
+    const originalCreateElement = document.createElement.bind(document);
+    const originalImage = global.Image;
+    global.Image = createMockImageClass(800, 600);
+    const blob = new Blob(["jpeg"], { type: "image/jpeg" });
+    const bitmap = createMockBitmap(800, 600);
+    const canvas = createFailFirstCanvas();
+
+    global.createImageBitmap = vi.fn(async () => bitmap) as unknown as typeof createImageBitmap;
 
     const mockCreateElement = vi
       .spyOn(document, "createElement")
       .mockImplementation((tagName: string) => {
         if (tagName === "canvas") {
-          return createMockCanvas();
+          return canvas as unknown as HTMLCanvasElement;
         }
         return originalCreateElement(tagName);
       });
@@ -133,16 +204,54 @@ describe("renderer/helpers/image", () => {
     const result = await compressImageForVision(blob);
 
     expect(result.type).toBe("image/jpeg");
-    expect(mockCanvas.width).toBe(1280);
-    expect(mockCanvas.height).toBe(960);
-    expect(mockCtx.imageSmoothingEnabled).toBe(true);
-    expect(mockCtx.imageSmoothingQuality).toBe("medium");
-    expect(mockCtx.drawImage).toHaveBeenCalledWith(resizedBitmap, 0, 0, 1280, 960);
-    expect(mockCanvas.toBlob).toHaveBeenCalledWith(expect.any(Function), "image/jpeg", 0.9);
-    expect(fullBitmap.close).toHaveBeenCalled();
-    expect(resizedBitmap.close).toHaveBeenCalled();
+    expect(canvas.toBlob).toHaveBeenCalledTimes(2);
+    expect(canvas.width).toBe(800);
+    expect(canvas.height).toBe(600);
+    expect(bitmap.close).toHaveBeenCalled();
 
     mockCreateElement.mockRestore();
+    global.Image = originalImage;
+  });
+
+  it("falls back to Image when canvas-scaling the decoded bitmap fails to encode", async () => {
+    const originalCreateElement = document.createElement.bind(document);
+    const originalImage = global.Image;
+    global.Image = createMockImageClass(1920, 1080);
+    const blob = new Blob(["jpeg"], { type: "image/jpeg" });
+    const fullBitmap = createMockBitmap(1920, 1080);
+    const canvas = createFailFirstCanvas();
+
+    global.createImageBitmap = vi.fn(
+      async (source: ImageBitmapSource, options?: ImageBitmapOptions) => {
+        if (source === blob) {
+          expect(options).toEqual({ imageOrientation: "from-image" });
+          return fullBitmap;
+        }
+        // Resize from bitmap fails, so encoding falls back to canvas scaling.
+        throw new Error("resize not supported");
+      },
+    ) as unknown as typeof createImageBitmap;
+
+    const mockCreateElement = vi
+      .spyOn(document, "createElement")
+      .mockImplementation((tagName: string) => {
+        if (tagName === "canvas") {
+          return canvas as unknown as HTMLCanvasElement;
+        }
+        return originalCreateElement(tagName);
+      });
+
+    const result = await compressImageForVision(blob);
+
+    expect(result.type).toBe("image/jpeg");
+    expect(canvas.toBlob).toHaveBeenCalledTimes(2);
+    expect(canvas.width).toBe(1707);
+    expect(canvas.height).toBe(960);
+    expect(mockCtx.drawImage).toHaveBeenCalledWith(fullBitmap, 0, 0, 1707, 960);
+    expect(fullBitmap.close).toHaveBeenCalled();
+
+    mockCreateElement.mockRestore();
+    global.Image = originalImage;
   });
 
   it("falls back to canvas scaling when createImageBitmap resize fails", async () => {
