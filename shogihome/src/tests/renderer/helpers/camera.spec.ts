@@ -92,6 +92,8 @@ describe("renderer/helpers/camera", () => {
     it("draws video frame to canvas and returns JPEG blob", async () => {
       const mockCtx = {
         drawImage: vi.fn(),
+        imageSmoothingEnabled: false,
+        imageSmoothingQuality: "low",
       };
       const mockCanvas = {
         width: 0,
@@ -119,6 +121,8 @@ describe("renderer/helpers/camera", () => {
 
       expect(mockCanvas.width).toBe(1707);
       expect(mockCanvas.height).toBe(960);
+      expect(mockCtx.imageSmoothingEnabled).toBe(true);
+      expect(mockCtx.imageSmoothingQuality).toBe("medium");
       expect(mockCtx.drawImage).toHaveBeenCalledWith(video, 0, 0, 1707, 960);
       expect(mockCanvas.toBlob).toHaveBeenCalledWith(expect.any(Function), "image/jpeg", 0.9);
       expect(result.type).toBe("image/jpeg");

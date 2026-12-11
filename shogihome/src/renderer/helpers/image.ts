@@ -11,8 +11,8 @@
  * The image is always re-encoded so metadata such as EXIF/GPS is not uploaded.
  */
 
-const TARGET_SHORT_SIDE = 960;
-const JPEG_QUALITY = 0.9;
+export const VISION_TARGET_SHORT_SIDE = 960;
+export const VISION_JPEG_QUALITY = 0.9;
 const SUPPORTED_TYPES = new Set(["image/jpeg", "image/png"]);
 
 function isSupportedImageType(type: string): boolean {
@@ -30,59 +30,54 @@ export async function compressImageForVision(blob: Blob): Promise<Blob> {
 
   try {
     const bitmap = await createImageBitmap(blob, { imageOrientation: "from-image" });
-    const width = bitmap.width;
-    const height = bitmap.height;
-    const shortSide = Math.min(width, height);
-
-    if (shortSide <= TARGET_SHORT_SIDE) {
-      try {
-        return await encodeJpegFromBitmap(bitmap, JPEG_QUALITY);
-      } finally {
-        bitmap.close();
-      }
-    }
-
-    const scale = TARGET_SHORT_SIDE / shortSide;
-    const newWidth = Math.round(width * scale);
-    const newHeight = Math.round(height * scale);
-
-    let resizedBitmap: ImageBitmap | undefined;
-    try {
-      // Resize during decode to avoid keeping a full-resolution bitmap.
-      resizedBitmap = await createImageBitmap(bitmap, {
-        resizeWidth: newWidth,
-        resizeHeight: newHeight,
-        resizeQuality: "medium",
-      });
-    } catch {
-      try {
-        return await encodeJpegFromBitmapWithSize(bitmap, newWidth, newHeight);
-      } finally {
-        bitmap.close();
-      }
-    }
-
-    try {
-      bitmap.close();
-      return await encodeJpegFromBitmap(resizedBitmap, JPEG_QUALITY);
-    } finally {
-      resizedBitmap.close();
-    }
+    return await encodeDecodedBitmap(bitmap);
   } catch {
     return loadImageFallback(blob);
   }
 }
 
-function encodeJpegFromBitmap(bitmap: ImageBitmap, quality: number): Promise<Blob> {
-  return encodeJpegFromBitmapWithSize(bitmap, bitmap.width, bitmap.height, quality);
+type ImageSize = {
+  width: number;
+  height: number;
+};
+
+export function fitWithinShortSide(width: number, height: number): ImageSize {
+  const shortSide = Math.min(width, height);
+  if (shortSide <= VISION_TARGET_SHORT_SIDE) {
+    return { width, height };
+  }
+  const scale = VISION_TARGET_SHORT_SIDE / shortSide;
+  return {
+    width: Math.round(width * scale),
+    height: Math.round(height * scale),
+  };
 }
 
-function encodeJpegFromBitmapWithSize(
-  bitmap: ImageBitmap,
-  width: number,
-  height: number,
-  quality: number = JPEG_QUALITY,
-): Promise<Blob> {
+async function encodeDecodedBitmap(bitmap: ImageBitmap): Promise<Blob> {
+  let source = bitmap;
+  try {
+    const { width, height } = fitWithinShortSide(bitmap.width, bitmap.height);
+    if (width !== bitmap.width || height !== bitmap.height) {
+      try {
+        source = await createImageBitmap(bitmap, {
+          resizeWidth: width,
+          resizeHeight: height,
+          resizeQuality: "medium",
+        });
+      } catch {
+        // The canvas can scale the original bitmap instead.
+      }
+      if (source !== bitmap) {
+        bitmap.close();
+      }
+    }
+    return await encodeJpegFromBitmap(source, width, height);
+  } finally {
+    source.close();
+  }
+}
+
+function encodeJpegFromBitmap(bitmap: ImageBitmap, width: number, height: number): Promise<Blob> {
   return new Promise((resolve, reject) => {
     const canvas = document.createElement("canvas");
     canvas.width = width;
@@ -105,7 +100,7 @@ function encodeJpegFromBitmapWithSize(
         }
       },
       "image/jpeg",
-      quality,
+      VISION_JPEG_QUALITY,
     );
   });
 }
@@ -118,22 +113,10 @@ function loadImageFallback(blob: Blob): Promise<Blob> {
     img.onload = () => {
       URL.revokeObjectURL(url);
 
-      const targetShortSide = TARGET_SHORT_SIDE;
-      const width = img.naturalWidth;
-      const height = img.naturalHeight;
-      const shortSide = Math.min(width, height);
-
-      let newWidth = width;
-      let newHeight = height;
-      if (shortSide > targetShortSide) {
-        const scale = targetShortSide / shortSide;
-        newWidth = Math.round(width * scale);
-        newHeight = Math.round(height * scale);
-      }
-
+      const { width, height } = fitWithinShortSide(img.naturalWidth, img.naturalHeight);
       const canvas = document.createElement("canvas");
-      canvas.width = newWidth;
-      canvas.height = newHeight;
+      canvas.width = width;
+      canvas.height = height;
       const ctx = canvas.getContext("2d");
       if (!ctx) {
         reject(new Error("Failed to get 2d context"));
@@ -141,7 +124,7 @@ function loadImageFallback(blob: Blob): Promise<Blob> {
       }
       ctx.imageSmoothingEnabled = true;
       ctx.imageSmoothingQuality = "medium";
-      ctx.drawImage(img, 0, 0, newWidth, newHeight);
+      ctx.drawImage(img, 0, 0, width, height);
 
       canvas.toBlob(
         (result) => {
@@ -152,7 +135,7 @@ function loadImageFallback(blob: Blob): Promise<Blob> {
           }
         },
         "image/jpeg",
-        JPEG_QUALITY,
+        VISION_JPEG_QUALITY,
       );
     };
 

@@ -6,12 +6,22 @@
       </header>
 
       <div class="input-row">
-        <button class="file-button" type="button" @click="onOpenFileDialog">
+        <button
+          class="file-button"
+          type="button"
+          :disabled="isImageInputDisabled"
+          @click="onOpenFileDialog"
+        >
           <Icon :icon="IconType.OPEN" />
           <span>{{ t.selectImageFile }}</span>
           <input ref="fileInputRef" type="file" accept="image/*" @change="onSelectFile" />
         </button>
-        <button class="file-button" type="button" @click="isCameraOpen = true">
+        <button
+          class="file-button"
+          type="button"
+          :disabled="isImageInputDisabled"
+          @click="isCameraOpen = true"
+        >
           <Icon :icon="IconType.FLIP" />
           <span>{{ t.takePhoto }}</span>
         </button>
@@ -46,7 +56,7 @@
       </div>
 
       <div class="main-buttons">
-        <button type="button" :disabled="!imageBlob || scanning" @click="scan">
+        <button type="button" :disabled="!imageBlob || scanning || compressing" @click="scan">
           {{ scanning ? t.scanning : t.importPosition }}
         </button>
         <button type="button" @click="onClose">
@@ -81,16 +91,19 @@ const appSettings = useAppSettings();
 const busyState = useBusyState();
 const imageBlob = ref<Blob>();
 const previewUrl = ref("");
+const compressing = ref(false);
 const scanning = ref(false);
 const isCameraOpen = ref(false);
 const fileInputRef = ref<HTMLInputElement>();
 let scanAbortController: AbortController | undefined;
 let scanTimeout: ReturnType<typeof setTimeout> | undefined;
 let scanTimedOut = false;
+let compressGeneration = 0;
 const sideToMove = ref<VisionTurn>(store.record.position.color === Color.BLACK ? "black" : "white");
 const viewpoint = ref<VisionViewpoint>("black");
 const positionType = ref<VisionPositionType>("game");
 
+const isImageInputDisabled = computed(() => compressing.value || scanning.value);
 const sideToMoveItems = computed(() => [
   { label: t.sente, value: "black" },
   { label: t.gote, value: "white" },
@@ -105,8 +118,7 @@ const positionTypeItems = computed(() => [
 ]);
 
 const onClose = () => {
-  abortScan();
-  revokePreviewUrl();
+  cleanup();
   store.destroyModalDialog();
 };
 
@@ -114,33 +126,52 @@ const onOpenFileDialog = () => {
   fileInputRef.value?.click();
 };
 
+const invalidatePendingCompression = () => {
+  compressGeneration++;
+  compressing.value = false;
+};
+
+const compressAndSetImage = async (file: Blob) => {
+  const generation = ++compressGeneration;
+  compressing.value = true;
+  try {
+    const blob = await compressImageForVision(file);
+    if (generation !== compressGeneration) {
+      return;
+    }
+    setImage(blob);
+  } catch (e) {
+    if (generation === compressGeneration) {
+      useErrorStore().add(e);
+    }
+  } finally {
+    if (generation === compressGeneration) {
+      compressing.value = false;
+    }
+  }
+};
+
 const onSelectFile = async (event: Event) => {
   const input = event.target as HTMLInputElement;
   const file = input.files?.[0];
-  if (!file) {
+  input.value = "";
+  if (!file || compressing.value || scanning.value) {
     return;
   }
-  input.value = "";
-  try {
-    const blob = await compressImageForVision(file);
-    setImage(blob);
-  } catch (e) {
-    useErrorStore().add(e);
-  }
+  await compressAndSetImage(file);
 };
 
-const onCameraCapture = async (blob: Blob) => {
+const onCameraCapture = (blob: Blob) => {
   isCameraOpen.value = false;
-  try {
-    const compressed = await compressImageForVision(blob);
-    setImage(compressed);
-  } catch (e) {
-    useErrorStore().add(e);
-  }
+  // captureVideoFrame already resized and re-encoded the frame, including
+  // stripping source metadata, so compressing it again would only decode
+  // and encode the same image a second time.
+  invalidatePendingCompression();
+  setImage(blob);
 };
 
 const scan = async () => {
-  if (!imageBlob.value || scanning.value) {
+  if (!imageBlob.value || scanning.value || compressing.value) {
     return;
   }
   const sourceImage = imageBlob.value;
@@ -215,10 +246,13 @@ onMounted(() => {
   }
 });
 
-onBeforeUnmount(() => {
+const cleanup = () => {
+  invalidatePendingCompression();
   abortScan();
   revokePreviewUrl();
-});
+};
+
+onBeforeUnmount(cleanup);
 </script>
 
 <style scoped>
