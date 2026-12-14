@@ -238,6 +238,40 @@ describe("buildHandRegions", () => {
     expect(white!.image.height).toBe(expectedWhiteH);
   });
 
+  it("scales the intermediate region size by outputScale", () => {
+    const image = makeImage(1000, 1000, [80, 120, 160]);
+    const corners: [Point, Point, Point, Point] = [
+      [50, 50],
+      [950, 50],
+      [950, 950],
+      [50, 950],
+    ];
+
+    const regions = buildHandRegions(image, corners, 2);
+
+    expect(regions).toHaveLength(2);
+    for (const region of regions) {
+      const [expectedW, expectedH] = rectifiedRegionSize(
+        corners,
+        region.owner === "black"
+          ? [
+              [1 + 0.15 / 9, 1 - 4 / 9 - 1.5 / 9],
+              [1 + 4 / 9, 1 - 4 / 9 - 1.5 / 9],
+              [1 + 4 / 9, 1 + 1.5 / 9],
+              [1 + 0.15 / 9, 1 + 1.5 / 9],
+            ]
+          : [
+              [-4 / 9, -1.5 / 9],
+              [-0.15 / 9, -1.5 / 9],
+              [-0.15 / 9, 4 / 9 + 1.5 / 9],
+              [-4 / 9, 4 / 9 + 1.5 / 9],
+            ],
+      );
+      expect(region.image.width).toBe(2 * expectedW);
+      expect(region.image.height).toBe(2 * expectedH);
+    }
+  });
+
   it("skips regions that would be smaller than 10px in either dimension", () => {
     const image = makeImage(20, 20, [0, 0, 0]);
     const corners: [Point, Point, Point, Point] = [

@@ -27,6 +27,7 @@ interface HandRegion {
 export const buildHandRegions = (
   image: RawImage,
   corners: [Point, Point, Point, Point],
+  outputScale: number = 1,
 ): HandRegion[] => {
   const src: Point[] = [
     [0, 0],
@@ -68,7 +69,9 @@ export const buildHandRegions = (
   const regions: HandRegion[] = [];
   for (const spec of specs) {
     const polygon = spec.polygon.map((p) => projectPoint(p, transform));
-    const [w, h] = rectifiedRegionSize(corners, spec.polygon);
+    const [baseW, baseH] = rectifiedRegionSize(corners, spec.polygon);
+    const w = Math.max(1, Math.round(baseW * outputScale));
+    const h = Math.max(1, Math.round(baseH * outputScale));
     if (w < 10 || h < 10) continue;
     const warped = warpPolygonRegion(image, polygon, w, h, borderValue);
     regions.push({ owner: spec.owner, placement: spec.placement, image: warped });

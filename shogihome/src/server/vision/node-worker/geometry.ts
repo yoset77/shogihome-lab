@@ -382,6 +382,22 @@ export const xywh2xyxy = (boxes: Float32Array[]): Float32Array[] => {
   });
 };
 
+/** Scales corners about their centroid (the detector polygon sits inside the true board). */
+export const scaleCorners = (
+  corners: [Point, Point, Point, Point],
+  factor: number,
+): [Point, Point, Point, Point] => {
+  const [a, b, c, d] = corners;
+  const cx = (a[0] + b[0] + c[0] + d[0]) / 4;
+  const cy = (a[1] + b[1] + c[1] + d[1]) / 4;
+  return corners.map(([x, y]) => [cx + (x - cx) * factor, cy + (y - cy) * factor]) as [
+    Point,
+    Point,
+    Point,
+    Point,
+  ];
+};
+
 // Matches ShogiVision PhotoInventoryRegions._rectified_region_size.
 export const rectifiedRegionSize = (
   corners: [Point, Point, Point, Point],

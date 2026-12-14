@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { assemblePosition, rankPositionCandidates } from "@/server/vision/node-worker/postprocess";
+import {
+  assemblePosition,
+  assemblePositionWithInventory,
+  rankPositionCandidates,
+} from "@/server/vision/node-worker/postprocess";
 import type { RecognizedCell } from "@/server/vision/node-worker/types";
 
 const emptyCell = (): RecognizedCell => ({
@@ -47,10 +51,11 @@ describe("Node vision worker postprocess", () => {
 
     const ranked = rankPositionCandidates(recognized);
     const baseline = assemblePosition(ranked, "black", [], null);
-    const response = assemblePosition(ranked, "black", [], { R: 1 });
+    const { response, inventory } = assemblePositionWithInventory(ranked, "black", [], { R: 1 });
 
     expect(baseline.sfen).toBe("9/9/9/9/4+rR3/9/9/9/9 b - 1");
     expect(response.sfen).toBe("9/9/9/9/4+rB3/9/9/9/9 b R 1");
+    expect(inventory).toBe("short");
     expect(response.confidence).toBe(ranked[1].confidence);
     expect(response.candidates.map(({ score }) => score)).toEqual(
       [1, 0, 2, 3, 4].map((index) => ranked[index].score),
@@ -81,6 +86,25 @@ describe("Node vision worker postprocess", () => {
     ]);
     expect(response.sfen).toBe(response.candidates[0].sfen);
     expect(response.warnings.map(({ code }) => code)).toContain("PIECE_COUNT_INVALID");
+  });
+
+  it("counts promoted pieces and both hands independently for each pass on the same board", () => {
+    const recognized = Array.from({ length: 9 }, () => Array.from({ length: 9 }, emptyCell));
+    recognized[0][4] = { piece: "k", confidence: 0.99, candidates: [] };
+    recognized[4][4] = { piece: "+p", confidence: 0.99, candidates: [] };
+    recognized[8][4] = { piece: "K", confidence: 0.99, candidates: [] };
+    const ranked = rankPositionCandidates(recognized);
+    const hands = { R: 2, B: 2, G: 4, S: 4, N: 4, L: 4, P: 10, p: 7 };
+
+    // Even with 40 pieces, too many pawns cannot be offset by missing lances.
+    const first = assemblePositionWithInventory(ranked, "black", [], { ...hands, P: 12, L: 2 });
+    expect(first.inventory).toBe("overflow");
+    expect(first.response.warnings.map(({ code }) => code)).toEqual(["PIECE_COUNT_INVALID"]);
+
+    const retry = assemblePositionWithInventory(ranked, "black", [], hands);
+    expect(retry.inventory).toBe("exact");
+    expect(retry.response.warnings).toEqual([]);
+    expect(assemblePositionWithInventory(ranked, "black", [], null).inventory).toBe("short");
   });
 
   it("keeps the board hard limit when cells do not provide empty candidates", () => {

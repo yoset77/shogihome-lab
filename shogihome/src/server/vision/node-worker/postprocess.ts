@@ -17,6 +17,7 @@ const PIECE_LIMITS: Record<string, number> = {
   R: 2,
   K: 2,
 };
+const STANDARD_PIECE_COUNT = Object.values(PIECE_LIMITS).reduce((sum, count) => sum + count, 0);
 const PIECE_BASES = ["P", "L", "N", "S", "G", "B", "R", "K"] as const;
 const PIECE_BASE_INDEX: Record<string, number> = Object.fromEntries(
   PIECE_BASES.map((piece, index) => [piece, index]),
@@ -76,25 +77,26 @@ interface ScoredCell {
 
 interface RankedPositionCandidate {
   recognized: RecognizedCell[][];
+  baseCounts: Readonly<Record<string, number>>;
   confidence: number;
   score: number;
   warnings: BoardRankingWarning[];
 }
 
-export const assemblePosition = (
+type InventoryStatus = "exact" | "short" | "overflow";
+
+export const assemblePositionWithInventory = (
   candidates: readonly RankedPositionCandidate[],
   turn: "black" | "white",
   upstreamWarnings: VisionWarning[],
   handCounts: Record<string, number> | null,
-): VisionResponse => {
-  const inventoryWarnings = candidates.map(({ recognized }) =>
-    validateCombinedPieceCounts(recognized, handCounts),
-  );
+): { response: VisionResponse; inventory: InventoryStatus } => {
+  const inventories = candidates.map(({ baseCounts }) => assessInventory(baseCounts, handCounts));
   // Prefer the highest-ranked candidate that fits the combined inventory. If none
   // fits, keep the original first choice and report the violation.
   const bestIndex = Math.max(
     0,
-    inventoryWarnings.findIndex((warnings) => warnings.length === 0),
+    inventories.findIndex(({ status }) => status !== "overflow"),
   );
   const turnSfen = turn === "black" ? "b" : "w";
   const handSfen = handCounts ? buildHandSfen(handCounts) : "-";
@@ -102,24 +104,26 @@ export const assemblePosition = (
   const candidateList: VisionCandidate[] = candidates.map((candidate, index) => ({
     sfen: `${buildBoardSfen(candidate.recognized)} ${turnSfen} ${handSfen} 1`,
     score: candidate.score,
-    violations: [
-      ...upstreamWarnings,
-      ...candidate.warnings,
-      ...inventoryWarnings[index],
-      ...validateTotalPieces(candidate.recognized, handCounts),
-    ],
+    violations: [...upstreamWarnings, ...candidate.warnings, ...inventories[index].warnings],
   }));
   const [best] = candidateList.splice(bestIndex, 1);
   candidateList.unshift(best);
 
   return {
-    ok: true,
-    sfen: best.sfen,
-    confidence: candidates[bestIndex].confidence,
-    candidates: candidateList,
-    warnings: best.violations,
+    inventory: inventories[bestIndex].status,
+    response: {
+      ok: true,
+      sfen: best.sfen,
+      confidence: candidates[bestIndex].confidence,
+      candidates: candidateList,
+      warnings: best.violations,
+    },
   };
 };
+
+export const assemblePosition = (
+  ...args: Parameters<typeof assemblePositionWithInventory>
+): VisionResponse => assemblePositionWithInventory(...args).response;
 
 export const rankPositionCandidates = (
   recognized: RecognizedCell[][],
@@ -147,10 +151,10 @@ export const rankPositionCandidates = (
     const boardSfen = buildBoardSfen(board);
     if (seen.has(boardSfen)) continue;
     seen.add(boardSfen);
-    const warnings = validateBoard(board, PIECE_LIMITS);
+    const { warnings, baseCounts } = analyzeBoard(board);
     const confidence = scoreFromLogLikelihood(beam.logLikelihood);
     const score = penalizedScore(beam.logLikelihood, warnings);
-    candidates.push({ recognized: board, confidence, score, warnings });
+    candidates.push({ recognized: board, baseCounts, confidence, score, warnings });
   }
   return candidates.sort((a, b) => b.score - a.score).slice(0, MAX_POSITION_CANDIDATES);
 };
@@ -284,11 +288,9 @@ const warningPenalty = (warnings: BoardRankingWarning[]): number => {
   return warnings.reduce((sum, warning) => sum + BOARD_WARNING_PENALTIES[warning.code], 0);
 };
 
-const validateBoard = (
+const analyzeBoard = (
   recognized: RecognizedCell[][],
-  pieceLimits?: Record<string, number>,
-): BoardRankingWarning[] => {
-  const limits = pieceLimits ?? PIECE_LIMITS;
+): { warnings: BoardRankingWarning[]; baseCounts: Record<string, number> } => {
   const warnings: BoardRankingWarning[] = [];
   const pieces = recognized
     .flat()
@@ -312,7 +314,7 @@ const validateBoard = (
 
   // The beam search already enforces these limits. Keep this as a defensive invariant
   // so future candidate-generation changes cannot silently return an over-limit board.
-  for (const [piece, limit] of Object.entries(limits)) {
+  for (const [piece, limit] of Object.entries(PIECE_LIMITS)) {
     if ((baseCounts[piece] ?? 0) > limit) {
       warnings.push({
         code: "PIECE_COUNT_INVALID",
@@ -323,57 +325,42 @@ const validateBoard = (
 
   warnings.push(...validatePawns(recognized));
   warnings.push(...validateImmobilePieces(recognized));
-  return warnings;
+  return { warnings, baseCounts };
 };
 
-const validateTotalPieces = (
-  recognized: RecognizedCell[][],
+const assessInventory = (
+  boardCounts: Readonly<Record<string, number>>,
   handCounts: Record<string, number> | null,
-): VisionWarning[] => {
-  const boardPieces = recognized.flat().filter((c) => c.piece !== null).length;
-  let total = boardPieces;
-  if (handCounts) {
-    total += Object.values(handCounts).reduce((a, b) => a + b, 0);
-  }
-  if (total !== 40) {
-    return [
-      {
-        code: "TOTAL_PIECE_COUNT_INVALID",
-        message: `Expected 40 pieces total (board + hands), but found ${total}.`,
-      },
-    ];
-  }
-  return [];
-};
-
-const validateCombinedPieceCounts = (
-  recognized: RecognizedCell[][],
-  handCounts: Record<string, number> | null,
-): VisionWarning[] => {
-  if (!handCounts) return [];
-
-  const counts: Record<string, number> = {};
-  for (const cell of recognized.flat()) {
-    if (cell.piece === null) continue;
-    const base = basePiece(cell.piece);
-    counts[base] = (counts[base] ?? 0) + 1;
-  }
-  for (const [piece, count] of Object.entries(handCounts)) {
+): { status: InventoryStatus; warnings: VisionWarning[] } => {
+  // A hand retry reuses the same board candidates.
+  const counts = { ...boardCounts };
+  for (const [piece, count] of Object.entries(handCounts ?? {})) {
     const base = basePiece(piece);
     counts[base] = (counts[base] ?? 0) + count;
   }
 
+  let status: InventoryStatus = "exact";
   const warnings: VisionWarning[] = [];
   for (const [piece, limit] of Object.entries(PIECE_LIMITS)) {
     const count = counts[piece] ?? 0;
     if (count > limit) {
+      status = "overflow";
       warnings.push({
         code: "PIECE_COUNT_INVALID",
         message: `Too many ${piece} pieces were detected on the board and in hand (${count}/${limit}).`,
       });
+    } else if (count < limit && status === "exact") {
+      status = "short";
     }
   }
-  return warnings;
+  const total = Object.values(counts).reduce((sum, count) => sum + count, 0);
+  if (total !== STANDARD_PIECE_COUNT) {
+    warnings.push({
+      code: "TOTAL_PIECE_COUNT_INVALID",
+      message: `Expected ${STANDARD_PIECE_COUNT} pieces total (board + hands), but found ${total}.`,
+    });
+  }
+  return { status, warnings };
 };
 
 const validatePawns = (recognized: RecognizedCell[][]): BoardRankingWarning[] => {
