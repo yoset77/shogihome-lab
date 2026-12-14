@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { nms, normalizeYoloOutput, warpPerspective } from "@/server/vision/node-worker/geometry";
+import {
+  nms,
+  normalizeYoloOutput,
+  scaleCorners,
+  warpPerspective,
+} from "@/server/vision/node-worker/geometry";
 import { removePerspective } from "@/server/vision/node-worker/board-splitter";
 
 describe("Node vision worker geometry utilities", () => {
@@ -54,6 +59,25 @@ describe("Node vision worker geometry utilities", () => {
     );
 
     expect(Array.from(warped.data)).toEqual(Array.from(data));
+  });
+
+  it("scales corners about their centroid", () => {
+    const corners: [[number, number], [number, number], [number, number], [number, number]] = [
+      [0, 0],
+      [10, 0],
+      [10, 10],
+      [0, 10],
+    ];
+
+    const scaled = scaleCorners(corners, 1.025);
+
+    expect(scaled[0][0]).toBeCloseTo(-0.125);
+    expect(scaled[0][1]).toBeCloseTo(-0.125);
+    expect(scaled[1][0]).toBeCloseTo(10.125);
+    expect(scaled[2][0]).toBeCloseTo(10.125);
+    expect(scaled[2][1]).toBeCloseTo(10.125);
+    expect(scaled[3][0]).toBeCloseTo(-0.125);
+    expect(scaled[3][1]).toBeCloseTo(10.125);
   });
 
   it("fills board perspective pixels outside the source with a neutral border", () => {
