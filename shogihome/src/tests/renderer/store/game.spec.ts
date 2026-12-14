@@ -5,7 +5,7 @@ import { RecordManager } from "@/renderer/store/record";
 import { GameClockDisplay } from "@/renderer/store/game_clock";
 import { GameSessionManager } from "@/server/game/manager";
 import { HttpError } from "@/server/errors";
-import { ApiResponseError } from "@/renderer/api/client";
+import { ApiResponseError, RequestTimeoutError } from "@/renderer/api/client";
 import type { GameSessionsClient } from "@/renderer/api/game_sessions";
 import {
   decodeGameClientFrame,
@@ -20,6 +20,7 @@ import { fakeGamePlayer } from "@/tests/server/helpers/game";
 import { useToastStore } from "@/renderer/store/toast";
 import type { GameDependencies } from "@/server/game/session";
 import { t } from "@/common/i18n";
+import { LogLevel } from "@/common/log";
 import api from "@/renderer/ipc/api";
 import { USIMonitor } from "@/renderer/store/usi";
 import { useAppSettings } from "@/renderer/store/settings";
@@ -717,6 +718,25 @@ describe("game session client", () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(other.isActive).toBe(true);
     expect(other.status?.record.nodes).toHaveLength(2);
+  });
+
+  it("does not report a transient detach failure after a manual detach", async () => {
+    const value = fixture();
+    value.settings.black = { uri: "lan-engine:black", name: "Black" };
+    value.settings.white = { uri: "lan-engine:white", name: "White" };
+    await value.game.start(value.settings);
+    await vi.advanceTimersByTimeAsync(1);
+    value.client.detach.mockRejectedValueOnce(new RequestTimeoutError());
+
+    value.game.detachJob();
+    await vi.advanceTimersByTimeAsync(1);
+
+    expect(value.game.isActive).toBe(false);
+    expect(value.error).not.toHaveBeenCalled();
+    expect(api.log).toHaveBeenCalledWith(
+      LogLevel.WARN,
+      expect.stringContaining("suppressing transient detach failure"),
+    );
   });
 
   it("never offers human-game detachment or background execution", async () => {
@@ -1613,6 +1633,25 @@ describe("game session client", () => {
     expect(game.canMove).toBe(true);
   });
 
+  it("keeps the candidate without prompting when recovery capabilities time out", async () => {
+    const value = fixture();
+    await start(value, true);
+    const game = reopen(value);
+    const confirm = vi.fn(async () => true);
+    value.client.capabilities.mockRejectedValueOnce(new RequestTimeoutError());
+
+    expect(await game.recover(confirm)).toBe(false);
+    expect(game.recoveryUnreachable).toBe(true);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(game.hasRecoveryCandidate).toBe(true);
+    expect(game.isActive).toBe(false);
+
+    expect(await game.recover(confirm)).toBe(true);
+    expect(game.recoveryUnreachable).toBe(false);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(game.canMove).toBe(true);
+  });
+
   it("does not notify or claim control while another tab holds the recovery guard", async () => {
     const value = fixture();
     await start(value, true);
@@ -1620,6 +1659,7 @@ describe("game session client", () => {
     vi.mocked(guardJobRecovery).mockResolvedValue(false);
     const confirm = vi.fn(async () => true);
     expect(await game.recover(confirm)).toBe(false);
+    expect(game.recoveryUnreachable).toBe(false);
     expect(confirm).not.toHaveBeenCalled();
     expect(value.client.snapshot).not.toHaveBeenCalled();
     expect(game.hasRecoveryCandidate).toBe(true);
@@ -1872,6 +1912,7 @@ describe("game session client", () => {
     });
     const confirm = vi.fn(async () => true);
     expect(await game.recover(confirm)).toBe(false);
+    expect(game.recoveryUnreachable).toBe(false);
     expect(confirm).not.toHaveBeenCalled();
     expect(game.hasRecoveryCandidate).toBe(true);
     expect(storedReference()).toBeNull();
@@ -1900,7 +1941,8 @@ describe("game session client", () => {
     const confirm = vi.fn(async () => true);
     for (const error of [new TypeError("Offline"), new ApiResponseError(429, "Try later")]) {
       value.client.snapshot.mockRejectedValueOnce(error);
-      await expect(game.recover(confirm)).rejects.toBe(error);
+      await expect(game.recover(confirm)).resolves.toBe(false);
+      expect(game.recoveryUnreachable).toBe(true);
       expect(game.hasRecoveryCandidate).toBe(true);
     }
     expect(confirm).not.toHaveBeenCalled();

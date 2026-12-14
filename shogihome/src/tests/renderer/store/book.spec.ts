@@ -227,6 +227,7 @@ describe("store/book", () => {
     mockAPI.searchBookMoves.mockRejectedValueOnce(new Error("session expired"));
     await expect(first.reloadBookMoves(record)).rejects.toThrow("session expired");
     expect(first.moves).toEqual([]);
+    expect(first.searchError).toBe(`${t.bookSearchFailed} session expired`);
     expect(second.moves).toMatchObject([{ usi: "7g7f", comment: "previous" }]);
   });
 
@@ -243,6 +244,47 @@ describe("store/book", () => {
     earlier.reject(new Error("old search failed"));
     await expect(firstReload).rejects.toThrow("old search failed");
     expect(book.moves).toMatchObject([{ usi: "2g2f", comment: "current" }]);
+    expect(book.searchError).toBeUndefined();
+  });
+
+  it("does not report an automatic search failure as a modal error", async () => {
+    vi.useFakeTimers();
+    mockAPI.openBookAsNewSession.mockResolvedValueOnce("first");
+    mockAPI.searchBookMoves.mockResolvedValue([]);
+    const record = new Record();
+    const store = new BookStore(record);
+    const book = await store.openBook("server://first.db");
+    mockAPI.searchBookMoves.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+
+    record.append(record.position.createMoveByUSI("7g7f")!);
+    store.onChangePosition(record);
+    await vi.advanceTimersByTimeAsync(200);
+
+    expect(book.moves).toEqual([]);
+    expect(book.searchError).toBe(t.bookSearchFailed);
+    expect(useErrorStore().errors).toEqual([]);
+
+    mockAPI.searchBookMoves.mockResolvedValue([{ usi: "8a4a", comment: "recovered" }]);
+    await store.reloadBookMoves();
+
+    expect(book.searchError).toBeUndefined();
+    expect(book.moves).toMatchObject([{ usi: "8a4a", comment: "recovered" }]);
+    expect(useErrorStore().errors).toEqual([]);
+  });
+
+  it("does not report a failed refresh after a successful edit", async () => {
+    const store = new BookStore(new Record());
+    const book = new BookSessionStore("first", "server://first.db");
+    store.books = [book];
+    store.activeBookId = "first";
+    mockAPI.updateBookMove.mockResolvedValue(undefined);
+    mockAPI.searchBookMoves.mockRejectedValueOnce(new Error("Request timeout"));
+
+    await store.updateMove(sfen, { usi: "8a4a", comment: "new" }, "first");
+
+    expect(book.isUnsaved).toBe(true);
+    expect(book.searchError).toBe(t.bookSearchFailed);
+    expect(useErrorStore().errors).toEqual([]);
   });
 
   it("activates an already open book instead of opening the same path twice", async () => {

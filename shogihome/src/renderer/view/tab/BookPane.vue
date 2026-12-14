@@ -19,9 +19,11 @@
         style="flex: 1; min-height: 0"
         :position="store.record.position"
         :moves="bookStore.moves"
+        :search-error="bookStore.searchError"
         :format="bookStore.format"
         :playable="store.isMovableByUser"
         :editable="bookEditable"
+        @retry="onRetryBookSearch"
         @play="onPlayBookMove"
         @edit="editBookMove"
         @remove="removeBookMove"
@@ -100,6 +102,10 @@ const editingData = ref<
   }
 >();
 const isMenuVisible = ref(false);
+
+const onRetryBookSearch = () => {
+  bookStore.reloadBookMoves(bookStore.activeBook);
+};
 
 const onPlayBookMove = (move: Move) => {
   if (store.appState === AppState.GAME) {

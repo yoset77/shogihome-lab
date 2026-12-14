@@ -529,6 +529,7 @@ export const vi: Texts = {
   book: "Định thức",
   newBook: "Book mới",
   noBookSelected: "Chưa chọn book",
+  bookSearchFailed: "Tải nước định thức thất bại.",
   chart: "Đồ thị",
   insert: "Chèn",
   move: "Nước đi",

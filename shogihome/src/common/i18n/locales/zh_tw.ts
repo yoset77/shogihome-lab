@@ -525,6 +525,7 @@ export const zh_tw: Texts = {
   book: "定跡",
   newBook: "新定跡",
   noBookSelected: "未選擇定跡",
+  bookSearchFailed: "定跡載入失敗。",
   chart: "圖表",
   insert: "插入",
   move: "著手",

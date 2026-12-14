@@ -1138,17 +1138,17 @@ class Store {
           return confirmed;
         });
         if (
-          options?.notifyUnavailable &&
           !restored &&
           !cancelled &&
           this.appState === AppState.NORMAL &&
           !useErrorStore().hasError
         ) {
-          if (this.hasGameRecoveryCandidate)
-            useToastStore().warning(t.gameRecoveryUnavailable, {
-              key: "game-recovery-unavailable",
-            });
-          else this._appState = AppState.GAME_DIALOG;
+          if (this.hasGameRecoveryCandidate) {
+            if (options?.notifyUnavailable || this.gameManager.recoveryUnreachable)
+              useToastStore().warning(t.gameRecoveryUnavailable, {
+                key: "game-recovery-unavailable",
+              });
+          } else if (options?.notifyUnavailable) this._appState = AppState.GAME_DIALOG;
         }
         return;
       }

@@ -515,6 +515,7 @@ export type Texts = {
   book: string;
   newBook: string;
   noBookSelected: string;
+  bookSearchFailed: string;
   chart: string;
   insert: string;
   move: string;

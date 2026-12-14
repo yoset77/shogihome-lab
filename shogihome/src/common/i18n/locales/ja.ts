@@ -526,6 +526,7 @@ export const ja: Texts = {
   book: "定跡",
   newBook: "新規定跡",
   noBookSelected: "定跡が選択されていません",
+  bookSearchFailed: "定跡の読み込みに失敗しました。",
   chart: "グラフ",
   insert: "挿入",
   move: "指し手",

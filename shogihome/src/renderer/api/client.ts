@@ -43,6 +43,16 @@ export function isRequestTimeoutError(error: unknown): boolean {
   );
 }
 
+/** Errors that are likely temporary connectivity problems rather than a definitive request failure. */
+export function isTransientApiError(error: unknown): boolean {
+  return (
+    error instanceof TypeError ||
+    isRequestTimeoutError(error) ||
+    (error instanceof ApiResponseError &&
+      (error.status === 423 || error.status === 429 || error.status >= 500))
+  );
+}
+
 type ApiClientOptions = {
   timeoutMs?: number;
   getBookSessionId?: () => string | undefined;

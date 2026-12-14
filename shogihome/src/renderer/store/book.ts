@@ -3,7 +3,9 @@ import { BookImportSettings } from "@/common/settings/book";
 import { t } from "@/common/i18n/index";
 import { flippedSFEN, flippedUSIMove } from "@/common/helpers/sfen";
 import api from "@/renderer/ipc/api";
+import { isTransientApiError } from "@/renderer/api/client";
 import { Lazy } from "@/renderer/helpers/lazy";
+import { LogLevel } from "@/common/log";
 import { useAppSettings } from "./settings.js";
 import { useBusyState } from "./busy.js";
 import { useConfirmationStore } from "./confirm.js";
@@ -81,6 +83,8 @@ export class BookSessionStore {
   path: string | undefined;
   moves: DisplayedBookMove[] = [];
   closing = false;
+  // Inline failure message of the latest automatic search; cleared by a successful search.
+  searchError: string | undefined = undefined;
   private closed = false;
   private dirty = false;
   private reloadVersion = 0;
@@ -142,12 +146,21 @@ export class BookSessionStore {
     try {
       result = await this.searchPosition(sfen);
     } catch (error) {
-      if (isCurrent()) this.moves = [];
+      if (isCurrent()) {
+        this.moves = [];
+        // Keep the server's actionable reason (e.g. an expired session) visible inline;
+        // transient connectivity failures only show the generic message.
+        this.searchError =
+          !isTransientApiError(error) && error instanceof Error
+            ? `${t.bookSearchFailed} ${error.message}`
+            : t.bookSearchFailed;
+      }
       throw error;
     }
     if (!isCurrent()) {
       return;
     }
+    this.searchError = undefined;
     this.moves = result.moves.map((sourceMove) => {
       const bookMove = result.flipped ? flipMove(sourceMove) : sourceMove;
       const position = record.position.clone();
@@ -168,6 +181,7 @@ export class BookSessionStore {
   clearMoves(): void {
     this.reloadVersion++;
     this.moves = [];
+    this.searchError = undefined;
   }
 
   async searchMoves(sfen: string): Promise<BookMove[]> {
@@ -339,7 +353,7 @@ export class BookSessionStore {
 
 export type BookSession = Pick<
   BookSessionStore,
-  "sessionId" | "path" | "format" | "moves" | "closing" | "isUnsaved"
+  "sessionId" | "path" | "format" | "moves" | "closing" | "isUnsaved" | "searchError"
 >;
 
 export class BookStore {
@@ -393,6 +407,10 @@ export class BookStore {
 
   get moves(): DisplayedBookMove[] {
     return this.activeBook.moves;
+  }
+
+  get searchError(): string | undefined {
+    return this.activeBook.searchError;
   }
 
   onShowBookSelectDialog(handler: () => void): void {
@@ -473,37 +491,33 @@ export class BookStore {
     }
   }
 
-  setActiveBook(sessionId: string): void {
-    const book = this.books.find((item) => item.sessionId === sessionId);
-    if (book && !book.closing) {
-      this.activeBookId = sessionId;
+  setActiveBook(sessionId: string | undefined): void {
+    if (sessionId === this.activeBookId) return;
+    const book = this.sessions.find((item) => item.sessionId === sessionId);
+    if (!book || book.closing) return;
+    if (sessionId === undefined) {
+      this.previousActiveBookId = this.activeBookId;
     }
+    this.activeBookId = sessionId;
   }
 
   // Open or activate the default session used for a single new book.
   async activateNewBook(): Promise<boolean> {
-    useBusyState().retain();
-    try {
-      const opening = !this.isNewBookOpen;
-      const previousActiveBookId = this.activeBookId;
-      if (opening) {
+    if (!this.isNewBookOpen) {
+      useBusyState().retain();
+      try {
         await this.defaultSession.initializeNewBook();
-      }
-      await this.defaultSession.reloadBookMoves(this.record);
-      if (opening || previousActiveBookId !== undefined) {
-        this.previousActiveBookId = previousActiveBookId;
-      }
-      if (opening) {
+        await this.defaultSession.reloadBookMoves(this.record);
         this.isNewBookOpen = true;
+      } catch (error) {
+        useErrorStore().add(error);
+        return false;
+      } finally {
+        useBusyState().release();
       }
-      this.activeBookId = undefined;
-      return true;
-    } catch (error) {
-      useErrorStore().add(error);
-      return false;
-    } finally {
-      useBusyState().release();
     }
+    this.setActiveBook(undefined);
+    return true;
   }
 
   async closeNewBook(): Promise<void> {
@@ -582,11 +596,7 @@ export class BookStore {
     }
     if (this.books.length === 0) {
       if (this.isNewBookOpen) {
-        try {
-          await this.defaultSession.reloadBookMoves(this.record);
-        } catch (error) {
-          useErrorStore().add(error);
-        }
+        await this.reloadEdited(this.defaultSession);
       }
     }
   }
@@ -596,17 +606,17 @@ export class BookStore {
     this.sessions.forEach((book) => {
       book.clearMoves();
     });
-    this.lazy.after(() => {
-      this.sessions.forEach((book) => {
-        book.reloadBookMoves(this.record).catch((error) => useErrorStore().add(error));
-      });
-    }, 200);
+    this.lazy.after(() => void this.reloadBookMoves(), 200);
   }
 
-  async reloadBookMoves(): Promise<void> {
+  async reloadBookMoves(target?: BookSession): Promise<void> {
+    // A retry targets one open book, including the new book whose session ID is undefined.
+    const sessions = target
+      ? this.sessions.filter((book) => book.sessionId === target.sessionId)
+      : this.sessions;
     await Promise.all(
-      this.sessions.map((book) =>
-        book.reloadBookMoves(this.record).catch((error) => useErrorStore().add(error)),
+      sessions.map((book) =>
+        book.reloadBookMoves(this.record).catch((error) => this.logReloadFailure(error)),
       ),
     );
   }
@@ -716,7 +726,7 @@ export class BookStore {
             } else {
               book.markUnsaved();
             }
-            await book.reloadBookMoves(this.record);
+            await this.reloadEdited(book);
           })
           .catch((error) => useErrorStore().add(error))
           .finally(() => useBusyState().release());
@@ -735,7 +745,7 @@ export class BookStore {
     } catch (error) {
       useErrorStore().add(error);
       // Saving can fail because the session expired. Refresh its moves without a second error notice.
-      await book.reloadBookMoves(this.record).catch(() => {});
+      await this.reloadEdited(book);
     } finally {
       useBusyState().release();
     }
@@ -758,8 +768,13 @@ export class BookStore {
   }
 
   // Duplicate paths share one session, so only the edited session needs reloading.
+  // The edit itself already succeeded, so a reload failure is only shown inline.
   private async reloadEdited(book: BookSessionStore): Promise<void> {
-    await book.reloadBookMoves(this.record).catch((error) => useErrorStore().add(error));
+    await book.reloadBookMoves(this.record).catch((error) => this.logReloadFailure(error));
+  }
+
+  private logReloadFailure(error: unknown): void {
+    api.log(LogLevel.WARN, `BookStore: failed to reload book moves: ${String(error)}`);
   }
 
   private resolveBook(sessionId: string | undefined): BookSessionStore {

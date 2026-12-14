@@ -1,6 +1,7 @@
-import { shallowMount } from "@vue/test-utils";
+import { mount, shallowMount } from "@vue/test-utils";
 import { Record } from "tsshogi";
 import { vi } from "vitest";
+import { t } from "@/common/i18n";
 import BookComparisonColumn from "@/renderer/view/main/BookComparisonColumn.vue";
 import BookView from "@/renderer/view/primitive/BookView.vue";
 
@@ -22,6 +23,7 @@ describe("BookComparisonColumn", () => {
           moves: [],
           closing: false,
           isUnsaved: false,
+          searchError: undefined,
         },
         active: false,
       },
@@ -45,6 +47,7 @@ describe("BookComparisonColumn", () => {
           moves: [],
           closing: false,
           isUnsaved: false,
+          searchError: undefined,
         },
         active: false,
       },
@@ -66,6 +69,7 @@ describe("BookComparisonColumn", () => {
           moves: [],
           closing: false,
           isUnsaved: false,
+          searchError: undefined,
         },
         active: false,
       },
@@ -87,6 +91,7 @@ describe("BookComparisonColumn", () => {
       moves: [],
       closing: false,
       isUnsaved: false,
+      searchError: undefined,
     };
     const position = new Record().position;
     const move = position.createMoveByUSI("7g7f")!;
@@ -99,10 +104,48 @@ describe("BookComparisonColumn", () => {
     bookView.vm.$emit("edit", move, bookMove);
     bookView.vm.$emit("remove", move, bookMove);
     bookView.vm.$emit("order", bookMove, 1);
+    bookView.vm.$emit("retry");
 
+    expect(wrapper.emitted("retry")).toEqual([[book]]);
     expect(wrapper.emitted("edit")).toEqual([[book, move, bookMove]]);
     expect(wrapper.emitted("remove")).toEqual([[book, move, bookMove]]);
     expect(wrapper.emitted("order")).toEqual([[book, bookMove, 1]]);
+    wrapper.unmount();
+  });
+
+  it("passes the search failure state to BookView", () => {
+    const wrapper = shallowMount(BookComparisonColumn, {
+      props: {
+        book: {
+          sessionId: "first",
+          path: "server://first.db",
+          format: "yane2016",
+          moves: [],
+          closing: false,
+          isUnsaved: false,
+          searchError: "failed",
+        },
+        active: true,
+      },
+    });
+
+    expect(wrapper.getComponent(BookView).props("searchError")).toBe("failed");
+    wrapper.unmount();
+  });
+
+  it("shows the search failure inline in BookView and emits retry", async () => {
+    const wrapper = mount(BookView, {
+      props: {
+        position: new Record().position,
+        moves: [],
+        searchError: `${t.bookSearchFailed} session expired`,
+      },
+    });
+
+    expect(wrapper.text()).toContain("session expired");
+    expect(wrapper.find("table").exists()).toBe(false);
+    await wrapper.get(".search-failed button").trigger("click");
+    expect(wrapper.emitted("retry")).toEqual([[]]);
     wrapper.unmount();
   });
 });
