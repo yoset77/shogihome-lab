@@ -451,14 +451,25 @@ describe("store/index", () => {
     const candidate = vi
       .spyOn(GameManager.prototype, "hasRecoveryCandidate", "get")
       .mockReturnValue(true);
+    const unreachable = vi
+      .spyOn(GameManager.prototype, "recoveryUnreachable", "get")
+      .mockReturnValue(true);
     try {
-      const error = new TypeError("Offline");
+      // A transient recovery failure is converted to `false` by GameManager;
+      // startup then reports it with a warning toast instead of a modal error.
       mockGameManager.prototype.recover
-        .mockRejectedValueOnce(error)
+        .mockResolvedValueOnce(false)
         .mockImplementation(async (confirm) => confirm());
       const store = createStore();
       await store.initializeJobs();
-      expect(useErrorStore().errors).toEqual([{ message: error.message, count: 1 }]);
+      expect(useErrorStore().errors).toEqual([]);
+      expect(useToastStore().toasts).toEqual([
+        expect.objectContaining({
+          type: "warning",
+          message: t.gameRecoveryUnavailable,
+          key: "game-recovery-unavailable",
+        }),
+      ]);
       expect(store.hasGameRecoveryCandidate).toBe(true);
       expect(mockGameManager.prototype.recover).toHaveBeenCalledOnce();
       store.showGameDialog();
@@ -473,6 +484,37 @@ describe("store/index", () => {
       navigation.mockRestore();
       retained.mockRestore();
       candidate.mockRestore();
+      unreachable.mockRestore();
+      mockGameManager.prototype.recover.mockReset();
+    }
+  });
+
+  it("does not warn at startup when recovery is unavailable for a non-connectivity reason", async () => {
+    const navigation = vi.spyOn(jobStorage, "isReloadNavigation").mockReturnValue(false);
+    const retained = vi
+      .spyOn(GameManager.prototype, "hasRetainedSession", "get")
+      .mockReturnValue(false);
+    const candidate = vi
+      .spyOn(GameManager.prototype, "hasRecoveryCandidate", "get")
+      .mockReturnValue(true);
+    const unreachable = vi
+      .spyOn(GameManager.prototype, "recoveryUnreachable", "get")
+      .mockReturnValue(false);
+    try {
+      // Recover() also returns false for normal states (another tab holds the
+      // guard, the game is finishing), which must stay silent at startup.
+      mockGameManager.prototype.recover.mockResolvedValueOnce(false);
+      const store = createStore();
+      await store.initializeJobs();
+      expect(useErrorStore().errors).toEqual([]);
+      expect(useToastStore().toasts).toEqual([]);
+      expect(store.hasGameRecoveryCandidate).toBe(true);
+      expect(store.appState).toBe(AppState.NORMAL);
+    } finally {
+      navigation.mockRestore();
+      retained.mockRestore();
+      candidate.mockRestore();
+      unreachable.mockRestore();
       mockGameManager.prototype.recover.mockReset();
     }
   });

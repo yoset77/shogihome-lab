@@ -19,7 +19,9 @@ import { jobRecordContent as durableContent } from "./job_record";
 import { object, identifier, text, counter } from "@/common/analysis/validation";
 import { t } from "@/common/i18n/index";
 import { createGameSessionsClient, type GameSessionsClient } from "@/renderer/api/game_sessions";
-import { ApiResponseError, isRequestTimeoutError } from "@/renderer/api/client";
+import { ApiResponseError, isTransientApiError } from "@/renderer/api/client";
+import { LogLevel } from "@/common/log";
+import api from "@/renderer/ipc/api";
 import { generateSessionId } from "@/renderer/helpers/unique";
 import {
   dispatchUSIInfoUpdate,
@@ -224,6 +226,7 @@ export class GameManager {
   private synchronizing = false;
   private finishing = false;
   private finished = false;
+  private _recoveryUnreachable = false;
   private lastMoveId = 0;
   private lastSampleId = 0;
   private lastFrameAt = 0;
@@ -288,6 +291,10 @@ export class GameManager {
   }
   get hasRecoveryCandidate(): boolean {
     return recoveryStorage.list().length > 0;
+  }
+  // True only when the latest recover() gave up because the server was unreachable.
+  get recoveryUnreachable(): boolean {
+    return this._recoveryUnreachable;
   }
   get reconnecting(): boolean {
     return this.active && !this.socketReady;
@@ -360,7 +367,7 @@ export class GameManager {
         }
       } catch (error) {
         if (error instanceof ApiResponseError && error.status === 410) storage.forgetJournal(ref);
-        else if (!this.transient(error)) throw error;
+        else if (!isTransientApiError(error)) throw error;
       }
     }
   }
@@ -374,12 +381,10 @@ export class GameManager {
     if (!this.background)
       storage.save({ ...ref, pending: [], stopRequested: undefined, pendingAttach: undefined });
   }
-  private transient(error: unknown): boolean {
-    return (
-      error instanceof TypeError ||
-      isRequestTimeoutError(error) ||
-      (error instanceof ApiResponseError &&
-        (error.status === 423 || error.status === 429 || error.status >= 500))
+  private logSuppressedFailure(operation: string, error: unknown): void {
+    api.log(
+      LogLevel.WARN,
+      `GameManager: suppressing transient ${operation} failure: ${String(error)}`,
     );
   }
   private backoff(error: unknown): void {
@@ -491,7 +496,10 @@ export class GameManager {
         if (!background) this.connect();
       } catch (error) {
         if (lifecycle !== this.lifecycle) return;
-        if (!this.transient(error) || (error instanceof ApiResponseError && error.status === 503))
+        if (
+          !isTransientApiError(error) ||
+          (error instanceof ApiResponseError && error.status === 503)
+        )
           throw error;
         this.backoff(error);
         this.schedule();
@@ -533,11 +541,24 @@ export class GameManager {
     return false;
   }
   async recover(confirmRecovery: () => Promise<boolean>): Promise<boolean> {
+    this._recoveryUnreachable = false;
     if (this.active || this.hasRetainedSession) return false;
     const candidates = recoveryStorage.list();
     if (!candidates.length) return false;
     const lifecycle = this.lifecycle;
-    const caps = await this.client.capabilities();
+    let caps: Awaited<ReturnType<GameSessionsClient["capabilities"]>>;
+    try {
+      caps = await this.client.capabilities();
+    } catch (error) {
+      // Recovery at startup is automatic, so a connectivity failure keeps the
+      // candidate for a later retry instead of raising a blocking error.
+      if (isTransientApiError(error)) {
+        this._recoveryUnreachable = true;
+        this.logSuppressedFailure("recovery capabilities", error);
+        return false;
+      }
+      throw error;
+    }
     if (lifecycle !== this.lifecycle) return false;
     for (let ref of candidates) {
       if (ref.serverInstanceId !== caps.serverInstanceId) {
@@ -585,6 +606,11 @@ export class GameManager {
         if (error instanceof ApiResponseError && error.status === 410) {
           recoveryStorage.forget(ref);
           continue;
+        }
+        if (isTransientApiError(error)) {
+          this._recoveryUnreachable = true;
+          this.logSuppressedFailure("recovery snapshot", error);
+          return false;
         }
         throw error;
       } finally {
@@ -667,7 +693,7 @@ export class GameManager {
       this.connect();
     } catch (error) {
       if (lifecycle !== this.lifecycle || this.reference !== ref) return;
-      if (this.transient(error)) {
+      if (isTransientApiError(error)) {
         this.backoff(error);
         this.schedule();
       } else {
@@ -728,7 +754,12 @@ export class GameManager {
       void this.client
         .detach(ref.sessionId, this.authorization(ref, epoch))
         .then(() => storage.forgetOperation(ref, "detach"))
-        .catch((error) => this.handlers.error(error));
+        // Detach is best-effort: a transient failure stays in the journal
+        // (reconcilePending does not resend it) and is only logged.
+        .catch((error) => {
+          if (isTransientApiError(error)) this.logSuppressedFailure("detach", error);
+          else this.handlers.error(error);
+        });
   }
 
   async attach(
@@ -794,7 +825,7 @@ export class GameManager {
       return true;
     } catch (error) {
       if (lifecycle !== this.lifecycle) return false;
-      if (this.transient(error)) {
+      if (isTransientApiError(error)) {
         this.backoff(error);
         this.schedule();
         return true;
@@ -1122,7 +1153,12 @@ export class GameManager {
           void this.client
             .detach(ref.sessionId, binding)
             .then(() => storage.forgetOperation(ref, "detach"))
-            .catch((error) => this.handlers.error(error));
+            // Detach is best-effort: a transient failure stays in the journal
+            // (reconcilePending does not resend it) and is only logged.
+            .catch((error) => {
+              if (isTransientApiError(error)) this.logSuppressedFailure("detach", error);
+              else this.handlers.error(error);
+            });
         } catch (error) {
           this.handlers.error(error);
         }
@@ -1194,7 +1230,7 @@ export class GameManager {
       this.clearMovePreview(command.requestId);
     } catch (error) {
       if (this.reference !== ref || lifecycle !== this.lifecycle) return;
-      if (this.transient(error)) {
+      if (isTransientApiError(error)) {
         this.backoff(error);
         this.schedule();
       } else {

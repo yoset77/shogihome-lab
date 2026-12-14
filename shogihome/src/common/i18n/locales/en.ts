@@ -531,6 +531,7 @@ export const en: Texts = {
   book: "Book",
   newBook: "New Book",
   noBookSelected: "No book selected",
+  bookSearchFailed: "Failed to load book moves.",
   chart: "Chart",
   insert: "Insert",
   move: "Move",

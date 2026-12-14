@@ -467,11 +467,7 @@ export const webAPI: Bridge = {
       { query: { sfen } },
       createApiRequestOptions({ bookSessionId: sessionId, init: { cache: "no-store" } }),
     );
-    if (!response.ok) {
-      throw new Error(await response.text());
-    }
-    const json = await response.json();
-    return JSON.stringify(json);
+    return JSON.stringify(await parseJsonResponse(response));
   },
   async searchBookMovesBatch(sfens: string[], sessionId?: string): Promise<string> {
     const response = await apiClient.api.book.search.batch.$post(

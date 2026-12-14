@@ -9,6 +9,7 @@
           :active="book.sessionId === bookStore.activeBookId"
           @activate="onActivateBook"
           @close="onCloseBook"
+          @retry="onRetryBookSearch"
           @play="playBookMove"
           @edit="editBookMove"
           @remove="removeBookMove"
@@ -20,6 +21,7 @@
           :active="!bookStore.activeBookId"
           @activate="onActivateBook"
           @close="onCloseBook"
+          @retry="onRetryBookSearch"
           @play="playBookMove"
           @edit="editBookMove"
           @remove="removeBookMove"
@@ -97,11 +99,11 @@ const onOpenBook = () => {
 };
 
 const onActivateBook = (sessionId?: string) => {
-  if (sessionId) {
-    bookStore.setActiveBook(sessionId);
-  } else {
-    bookStore.activateNewBook();
-  }
+  bookStore.setActiveBook(sessionId);
+};
+
+const onRetryBookSearch = (book: BookSession) => {
+  bookStore.reloadBookMoves(book);
 };
 
 const onCloseBook = (sessionId?: string) => {

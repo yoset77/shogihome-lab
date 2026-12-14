@@ -21,7 +21,9 @@ import { snapshotRecord, indexRecordNodes, type RecordSnapshot } from "@/common/
 import type { AnalysisSettings } from "@/common/settings/analysis";
 import { normalizeSfen } from "@/common/usi/sfen";
 import { createAnalysisJobsClient, type AnalysisJobsClient } from "@/renderer/api/analysis_jobs";
-import { ApiResponseError, isRequestTimeoutError } from "@/renderer/api/client";
+import { ApiResponseError, isTransientApiError } from "@/renderer/api/client";
+import { LogLevel } from "@/common/log";
+import api from "@/renderer/ipc/api";
 import { generateSessionId } from "@/renderer/helpers/unique";
 import {
   dispatchUSIInfoUpdate,
@@ -288,7 +290,7 @@ export class AnalysisManager {
           storage.forgetOperation(ref, "attachment");
       } catch (error) {
         if (error instanceof ApiResponseError && error.status === 410) storage.forgetJournal(ref);
-        else if (!this.isTransient(error)) throw error;
+        else if (!isTransientApiError(error)) throw error;
       }
     }
   }
@@ -440,7 +442,10 @@ export class AnalysisManager {
         if (!background) await this.claim(status);
       } catch (error) {
         if (generation !== this.generation) return;
-        if (!this.isTransient(error) || (error instanceof ApiResponseError && error.status === 503))
+        if (
+          !isTransientApiError(error) ||
+          (error instanceof ApiResponseError && error.status === 503)
+        )
           throw error;
         this.backoff(error);
       }
@@ -591,7 +596,7 @@ export class AnalysisManager {
       return true;
     } catch (error) {
       if (generation !== this.generation) return false;
-      if (this.isTransient(error)) {
+      if (isTransientApiError(error)) {
         this.backoff(error);
         this.scheduleRecovery(confirmRecovery);
         return false;
@@ -738,7 +743,7 @@ export class AnalysisManager {
       return this.recover(confirmRecovery);
     } catch (error) {
       if (generation !== this.generation) return false;
-      if (this.isTransient(error)) {
+      if (isTransientApiError(error)) {
         this.persist();
         this.backoff(error);
         this.scheduleRecovery(confirmRecovery);
@@ -773,7 +778,12 @@ export class AnalysisManager {
       void this.client
         .detach(ref.jobId, binding)
         .then(() => storage.forgetOperation(ref, "detach"))
-        .catch((error) => this.onError(error));
+        // Detach is best-effort: a transient failure stays in the journal
+        // (reconcilePending does not resend it) and is only logged.
+        .catch((error) => {
+          if (isTransientApiError(error)) this.logSuppressedFailure("detach", error);
+          else this.onError(error);
+        });
   }
 
   private checkStatus(status: AnalysisJobStatus): void {
@@ -868,6 +878,13 @@ export class AnalysisManager {
     this.retryNotBefore = 0;
   }
 
+  private logSuppressedFailure(operation: string, error: unknown): void {
+    api.log(
+      LogLevel.WARN,
+      `AnalysisManager: suppressing transient ${operation} failure: ${String(error)}`,
+    );
+  }
+
   private backoff(error: unknown): void {
     this.starting = false;
     this.connection.lost();
@@ -879,15 +896,6 @@ export class AnalysisManager {
 
   private retryDelay(): number {
     return Math.min(MAX_TIMER_MS, Math.max(this.retryMs, this.retryNotBefore - Date.now()));
-  }
-
-  private isTransient(error: unknown): boolean {
-    return (
-      error instanceof TypeError ||
-      isRequestTimeoutError(error) ||
-      (error instanceof ApiResponseError &&
-        (error.status === 423 || error.status === 429 || error.status >= 500))
-    );
   }
 
   private async synchronize(): Promise<void> {
@@ -980,7 +988,7 @@ export class AnalysisManager {
       if (isAnalysisTerminal(status.state)) this.finish(status);
     } catch (error) {
       if (generation !== this.generation) return;
-      if (this.isTransient(error)) {
+      if (isTransientApiError(error)) {
         this.backoff(error);
       } else {
         if (error instanceof ApiResponseError && error.status === 409) storage.detach(ref);
@@ -1070,7 +1078,12 @@ export class AnalysisManager {
         void this.client
           .detach(status.jobId, ref.binding)
           .then(() => storage.forgetOperation(ref, "detach"))
-          .catch((error) => this.onError(error));
+          // Detach is best-effort: a transient failure stays in the journal
+          // (reconcilePending does not resend it) and is only logged.
+          .catch((error) => {
+            if (isTransientApiError(error)) this.logSuppressedFailure("detach", error);
+            else this.onError(error);
+          });
       } catch (error) {
         this.onError(error);
       }

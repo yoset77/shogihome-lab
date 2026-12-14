@@ -8,9 +8,11 @@
       class="book-view"
       :position="store.record.position"
       :moves="book.moves"
+      :search-error="book.searchError"
       :format="book.format"
       :playable="store.isMovableByUser && !book.closing"
       :editable="!book.closing"
+      @retry="emit('retry', book)"
       @play="onPlay"
       @edit="onEdit"
       @remove="onRemove"
@@ -34,6 +36,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   activate: [sessionId?: string];
   close: [sessionId?: string];
+  retry: [book: BookSession];
   play: [move: Move];
   edit: [book: BookSession, move: Move, bookMove: DisplayedBookMove];
   remove: [book: BookSession, move: Move, bookMove: DisplayedBookMove];

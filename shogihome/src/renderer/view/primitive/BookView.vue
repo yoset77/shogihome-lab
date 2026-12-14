@@ -6,7 +6,11 @@
       <div v-if="path" class="path">
         <span>{{ path }}</span>
       </div>
-      <table class="list">
+      <div v-if="searchError" class="search-failed">
+        <div>{{ searchError }}</div>
+        <button class="large" @click="emit('retry')">{{ t.search }}</button>
+      </div>
+      <table v-else class="list">
         <thead>
           <tr>
             <td class="order">No.</td>
@@ -137,6 +141,11 @@ const props = defineProps({
     required: false,
     default: undefined,
   },
+  searchError: {
+    type: String,
+    required: false,
+    default: undefined,
+  },
   format: {
     type: String as PropType<BookFormat>,
     required: false,
@@ -145,6 +154,7 @@ const props = defineProps({
 });
 
 const emit = defineEmits<{
+  retry: [];
   play: [move: Move];
   edit: [move: Move, bookMove: DisplayedBookMove];
   remove: [move: Move, bookMove: DisplayedBookMove];
@@ -208,6 +218,8 @@ const moveList = computed(() => {
   background-color: var(--text-bg-color);
 }
 .main {
+  display: flex;
+  flex-direction: column;
   margin-top: 1px;
   overflow-y: auto;
   overflow-x: auto;
@@ -222,7 +234,25 @@ const moveList = computed(() => {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.search-failed {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 10px;
+  text-align: center;
+  color: var(--text-color);
+}
+.search-failed button.large {
+  padding: 8px 16px;
+  height: auto;
+  font-size: 16px;
+}
 table.list {
+  /* The flex cross-axis stretch would otherwise widen the table to the pane width. */
+  align-self: flex-start;
   margin-top: 2px;
 }
 table.list > thead > tr > td {

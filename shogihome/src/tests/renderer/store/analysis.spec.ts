@@ -17,6 +17,7 @@ import { snapshotRecord, restoreRecord } from "@/common/record/snapshot";
 import { analysisSettings } from "@/tests/mock/analysis";
 import { loadRecordForWebApp, flushRecordForWebApp } from "@/renderer/store/webapp";
 import api from "@/renderer/ipc/api";
+import { LogLevel } from "@/common/log";
 import { useToastStore } from "@/renderer/store/toast";
 import { t } from "@/common/i18n";
 import { JobAttachment } from "@/server/jobs/attachment";
@@ -586,6 +587,22 @@ describe("analysis job client", () => {
     expect(manager.hasRetainedJob).toBe(false);
     const resumed = new AnalysisManager(records, client);
     expect(await resumed.resume(async () => true)).toBe(false);
+  });
+
+  it("does not report a transient detach failure after a manual detach", async () => {
+    const { manager, client, error } = fixture();
+    await manager.start(settings);
+    client.detach.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+
+    manager.detach();
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(manager.hasRetainedJob).toBe(false);
+    expect(error).not.toHaveBeenCalled();
+    expect(api.log).toHaveBeenCalledWith(
+      LogLevel.WARN,
+      expect.stringContaining("suppressing transient detach failure"),
+    );
   });
 
   it("opens a detached job on a device without browser linkage", async () => {
