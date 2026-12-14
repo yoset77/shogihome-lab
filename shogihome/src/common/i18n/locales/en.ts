@@ -578,6 +578,8 @@ export const en: Texts = {
   autoSearchAnalysisDB: "Auto-search Analysis DB",
   exceptGames: "Except games",
   processingPleaseWait: "Processing, please wait.",
+  engineStarting: "Starting the engine…",
+  engineStartupCancelling: "Cancelling engine startup…",
   bookSessionIsNoLongerAvailable:
     "The book session is no longer available. Please reopen the book.",
   importingFollowingRecordOrPosition: "Importing the following record(or position).",

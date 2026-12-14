@@ -25,8 +25,7 @@ function normalizeEngineId(engineId: string): string {
   return engineId.startsWith("lan-engine:") ? engineId.substring("lan-engine:".length) : engineId;
 }
 
-function getSessionId(sessionKey: string, engineId: string): string {
-  const localStorageKey = `shogihome-lab-session-id-${sessionKey}`;
+function getSessionId(localStorageKey: string, engineId: string): string {
   const engineStorageKey = `${localStorageKey}-engine-id`;
   let id = localStorage.getItem(localStorageKey);
   const storedEngineId = localStorage.getItem(engineStorageKey);
@@ -66,7 +65,11 @@ export class LanPlayer implements Player {
   private _multiPV: number = 1;
   private onErrorCallback?: (e: Error) => void;
   private lanEngine: LanEngine;
+  private readonly relaySessionStorageKey: string;
+  private readonly relaySessionId: string;
   private unsubscribeStatus?: () => void;
+  private startRequested = false;
+  private cancelLaunch?: (error: Error) => void;
   private hasLaunched = false;
   private isClosing = false;
   private sessionLost = false;
@@ -170,7 +173,9 @@ export class LanPlayer implements Player {
       this._sessionID = 300000 + (randomBuffer[0] % 100000);
     }
 
-    this.lanEngine = new LanEngine(getSessionId(sessionKey, this.engineId));
+    this.relaySessionStorageKey = `shogihome-lab-session-id-${sessionKey}`;
+    this.relaySessionId = getSessionId(this.relaySessionStorageKey, this.engineId);
+    this.lanEngine = new LanEngine(this.relaySessionId);
     this.unsubscribeStatus = this.lanEngine.subscribeStatus((status) => {
       if (status === "disconnected") {
         if (this.hasLaunched && this.transportConnected && !this.isClosing && !this.sessionLost) {
@@ -217,21 +222,28 @@ export class LanPlayer implements Player {
 
   async launch(): Promise<void> {
     try {
+      this.throwIfUnavailable();
       await this.lanEngine.connect((message: ServerRelayMessage) => {
         this.onMessage(message);
       });
+      this.throwIfUnavailable();
 
       await new Promise<void>((resolve, reject) => {
-        const timeout = setTimeout(() => {
+        const finish = (error?: Error) => {
+          clearTimeout(timeout);
           this.lanEngine.removeMessageListener(readyListener);
-          reject(new Error(t.remoteEngineStartupTimedOut));
-        }, this.timeoutSeconds * 1000);
+          this.cancelLaunch = undefined;
+          if (error) reject(error);
+          else resolve();
+        };
+        const timeout = setTimeout(
+          () => finish(new Error(t.remoteEngineStartupTimedOut)),
+          this.timeoutSeconds * 1000,
+        );
 
         const readyListener = (message: ServerRelayMessage) => {
           if (message.type === "error") {
-            clearTimeout(timeout);
-            this.lanEngine.removeMessageListener(readyListener);
-            reject(new Error(message.message));
+            finish(new Error(message.message));
             return true;
           }
           // The transport dispatches listeners before the player's message handler.
@@ -243,25 +255,28 @@ export class LanPlayer implements Player {
             snapshot?.engineId === this.engineId &&
             (message.type === "searchSnapshot" || this.snapshotSynchronized)
           ) {
-            clearTimeout(timeout);
-            this.lanEngine.removeMessageListener(readyListener);
-            resolve();
+            finish();
             return true;
           }
           return false;
         };
 
+        this.cancelLaunch = finish;
         this.lanEngine.addMessageListener(readyListener);
+        this.startRequested = true;
         this.lanEngine.startEngine(this.engineId);
       });
 
+      this.throwIfUnavailable();
       this.hasLaunched = true;
       this.launchState = undefined;
       lanPlayers[this._sessionID] = this;
     } catch (e) {
-      this.releasePlayerResources();
-      this.lanEngine.stopEngine();
-      this.lanEngine.disconnect();
+      if (!this.isClosing) {
+        this.releasePlayerResources();
+        this.lanEngine.stopEngine();
+        this.lanEngine.disconnect();
+      }
       throw e;
     }
   }
@@ -383,11 +398,12 @@ export class LanPlayer implements Player {
     });
   }
 
-  async close(): Promise<void> {
+  async close(waitForStopped = false): Promise<void> {
     if (this.closePromise) {
       return this.closePromise;
     }
     this.isClosing = true;
+    this.cancelLaunch?.(new Error(t.engineProcessWasClosedUnexpectedly));
     ++this.searchGeneration;
     this.finishCancellation(new Error(t.takebackFailed));
     this.isThinking = false;
@@ -398,10 +414,18 @@ export class LanPlayer implements Player {
 
     this.closePromise = this.lock.acquire("search", async () => {
       try {
-        if (this.sessionLost) {
+        if (this.sessionLost || !this.startRequested) {
           this.lanEngine.disconnect();
         } else {
-          await this.lanEngine.terminateEngine();
+          const stopped = await this.lanEngine.terminateEngine(waitForStopped);
+          if (
+            waitForStopped &&
+            !stopped &&
+            localStorage.getItem(this.relaySessionStorageKey) === this.relaySessionId
+          ) {
+            // An unconfirmed stop may leave this session alive until its protection expires.
+            localStorage.removeItem(this.relaySessionStorageKey);
+          }
         }
       } finally {
         this.releasePlayerResources();
@@ -650,7 +674,7 @@ export class LanPlayer implements Player {
 
       case "state":
         // After launch, snapshots own recovery and session identity.
-        if (!this.hasLaunched) this.launchState = message;
+        if (!this.hasLaunched && !this.isClosing) this.launchState = message;
         return;
       case "notice":
       case "engineList":

@@ -1,9 +1,11 @@
 import { LanEngine } from "@/renderer/network/lan_engine";
+import { isActiveLanPlayerSession, LanPlayer } from "@/renderer/players/lan_player";
 import { vi, describe, it, expect, beforeEach, afterEach, type Mock } from "vitest";
 import { GameResult } from "@/common/game/result";
 import { LogLevel } from "@/common/log";
 import api from "@/renderer/ipc/api";
 import { searchSnapshot } from "@/tests/helpers/engine_relay";
+import { encodeSessionRelayMessage } from "@/common/engine/relay_protocol";
 
 interface MockWebSocket {
   readyState: number;
@@ -738,5 +740,115 @@ describe("LanEngine", () => {
     await terminatePromise;
 
     expect(mockWs.send).not.toHaveBeenCalledWith("stop_engine");
+  });
+
+  it("cancels a player before WebSocket open without sending start_engine or reconnecting", async () => {
+    const player = new LanPlayer("cancel-before-open", "test-engine", "Test Engine");
+    const launch = expect(player.launch()).rejects.toThrow("WebSocket connection cancelled");
+    const lateOpen = mockWs.onopen!;
+
+    await player.close(true);
+    await launch;
+    lateOpen();
+
+    expect(mockWs.close).toHaveBeenCalledOnce();
+    expect(mockWs.send).not.toHaveBeenCalled();
+    expect(WebSocket).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("ignores readiness after cancellation and waits for the server to stop the engine", async () => {
+    const player = new LanPlayer("cancel-during-launch", "test-engine", "Test Engine");
+    const launched = expect(player.launch()).rejects.toThrow();
+    mockWs.readyState = WebSocket.OPEN;
+    mockWs.onopen!();
+    await Promise.resolve();
+    expect(mockWs.send).toHaveBeenLastCalledWith("start_engine test-engine");
+
+    const closed = player.close(true);
+    await launched;
+    expect(mockWs.send).toHaveBeenLastCalledWith("stop_engine");
+    mockWs.onmessage!({ data: JSON.stringify({ state: "ready", engineId: "test-engine" }) });
+    mockWs.onmessage!({ data: JSON.stringify(searchSnapshot()) });
+    await vi.advanceTimersByTimeAsync(7000);
+    expect(isActiveLanPlayerSession(player.sessionID)).toBe(false);
+    expect(mockWs.send).toHaveBeenLastCalledWith("stop_engine");
+    expect(mockWs.close).not.toHaveBeenCalled();
+
+    mockWs.onmessage!({
+      data: encodeSessionRelayMessage({ type: "notice", notice: "engineStopped" }, 0),
+    });
+    await closed;
+    expect(mockWs.close).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("skips the stop-confirmation wait when start_engine was never delivered", async () => {
+    const engine = new LanEngine("test-session");
+    const connection = engine.connect();
+    engine.startEngine("test"); // buffered while the socket is still connecting
+    expect(mockWs.send).not.toHaveBeenCalled();
+
+    const cancellation = engine.terminateEngine(true);
+    mockWs.readyState = WebSocket.OPEN;
+    mockWs.onopen!();
+    await connection;
+    await expect(cancellation).resolves.toBe(false);
+    expect(mockWs.send).toHaveBeenCalledExactlyOnceWith("stop_engine");
+    expect(mockWs.close).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("drops buffered commands when reconnecting to cancel a startup", async () => {
+    const replacement = { ...mockWs, send: vi.fn(), close: vi.fn() };
+    installWebSocketSequence(mockWs, replacement);
+    const engine = new LanEngine("test-session");
+    const connection = engine.connect();
+    mockWs.readyState = WebSocket.OPEN;
+    mockWs.onopen!();
+    await connection;
+    engine.startEngine("test");
+    mockWs.readyState = WebSocket.CLOSED;
+    mockWs.onclose!(new CloseEvent("close"));
+    engine.readyNewGame();
+
+    const cancellation = engine.terminateEngine(true);
+    replacement.readyState = WebSocket.OPEN;
+    replacement.onopen!();
+    await Promise.resolve();
+    expect(replacement.send).toHaveBeenCalledExactlyOnceWith("stop_engine");
+    replacement.onmessage!({
+      data: encodeSessionRelayMessage({ type: "notice", notice: "engineStopped" }, 0),
+    });
+    await expect(cancellation).resolves.toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("uses a fresh relay session after an unconfirmed stop", async () => {
+    const replacement = { ...mockWs, send: vi.fn(), close: vi.fn() };
+    const wsFactory = installWebSocketSequence(mockWs, replacement);
+    const player = new LanPlayer("cancel-without-ack", "test-engine", "Test Engine");
+    const launched = expect(player.launch()).rejects.toThrow();
+    mockWs.readyState = WebSocket.OPEN;
+    mockWs.onopen!();
+    await Promise.resolve();
+
+    const closed = player.close(true);
+    await launched;
+    await vi.advanceTimersByTimeAsync(11_000);
+    await closed;
+    expect(vi.getTimerCount()).toBe(0);
+
+    const nextPlayer = new LanPlayer("cancel-without-ack", "test-engine", "Test Engine");
+    const nextLaunch = nextPlayer.launch();
+    expect(wsFactory.mock.calls[1][0]).not.toBe(wsFactory.mock.calls[0][0]);
+    replacement.readyState = WebSocket.OPEN;
+    replacement.onopen!();
+    await Promise.resolve();
+    replacement.onmessage!({ data: JSON.stringify({ state: "ready", engineId: "test-engine" }) });
+    replacement.onmessage!({ data: JSON.stringify(searchSnapshot()) });
+    await nextLaunch;
+    expect(isActiveLanPlayerSession(nextPlayer.sessionID)).toBe(true);
+    await nextPlayer.close();
   });
 });

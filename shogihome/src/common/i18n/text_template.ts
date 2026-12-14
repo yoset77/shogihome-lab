@@ -561,6 +561,8 @@ export type Texts = {
   autoSearchAnalysisDB: string;
   exceptGames: string;
   processingPleaseWait: string;
+  engineStarting: string;
+  engineStartupCancelling: string;
   bookSessionIsNoLongerAvailable: string;
   importingFollowingRecordOrPosition: string;
   supportsKIF_KI2_CSA_USI_SFEN_JKF_USEN: string;

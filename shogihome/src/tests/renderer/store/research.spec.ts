@@ -21,6 +21,7 @@ const players = vi.hoisted(
       onInfo: (info: SearchInfo) => void;
     }[],
 );
+const launches = vi.hoisted(() => new Map<string, Promise<void>>());
 
 vi.mock("@/renderer/store/settings", () => ({
   useAppSettings: () => ({ engineTimeoutSeconds: 10 }),
@@ -29,7 +30,7 @@ vi.mock("@/renderer/players/lan_player", () => ({
   LanPlayer: class {
     sessionID = 200000 + players.length;
     multiPV = 1;
-    launch = vi.fn().mockResolvedValue(undefined);
+    launch = vi.fn(() => launches.get(this.key) ?? Promise.resolve());
     readyNewGame = vi.fn().mockResolvedValue(undefined);
     startResearch = vi.fn().mockResolvedValue(undefined);
     stop = vi.fn().mockResolvedValue(undefined);
@@ -65,6 +66,7 @@ describe("LAN research manager", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     players.length = 0;
+    launches.clear();
   });
   afterEach(async () => {
     await Promise.all(managers.splice(0).map((value) => value.close()));
@@ -191,6 +193,36 @@ describe("LAN research manager", () => {
     await closing;
     await launching;
     expect(players).toHaveLength(2);
+  });
+
+  it("closes both ready and pending engines and ignores late readiness after cancellation", async () => {
+    const research = manager();
+    const controller = new AbortController();
+    const ready = Promise.withResolvers<void>();
+    const closed = Promise.withResolvers<void>();
+    launches.set("research_sub_1", ready.promise);
+    const nextSettings = settings({
+      overrideMultiPV: true,
+      secondaries: [{ usi: { uri: "lan-engine:second", name: "Second" } }],
+    });
+    const request = research.launch(nextSettings, controller.signal);
+    const outcome = expect(request).rejects.toMatchObject({ name: "AbortError" });
+    players[0].close.mockReturnValueOnce(closed.promise);
+    controller.abort();
+    ready.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    for (const player of players) {
+      expect(player.close).toHaveBeenCalledExactlyOnceWith(true);
+      expect(player.setMultiPV).not.toHaveBeenCalled();
+      expect(player.readyNewGame).not.toHaveBeenCalled();
+    }
+    const retry = research.launch(settings());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(players).toHaveLength(2);
+    closed.resolve();
+    await outcome;
+    await retry;
+    expect(players).toHaveLength(3);
   });
 
   it("retains the legacy LAN engine alias", async () => {
