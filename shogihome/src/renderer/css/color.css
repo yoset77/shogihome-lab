@@ -44,6 +44,9 @@
   --busy-dialog-color: white;
   --busy-dialog-bg-color: dimgray;
   --busy-dialog-border-color: white;
+  --busy-dialog-button-color: white;
+  --busy-dialog-button-bg-color: #555;
+  --hovered-busy-dialog-button-bg-color: #777;
   --toast-color: white;
   --toast-border-color: white;
   --toast-info-bg-color: #5f8f5f;
@@ -106,6 +109,9 @@
   --busy-dialog-color: white;
   --busy-dialog-bg-color: dimgray;
   --busy-dialog-border-color: white;
+  --busy-dialog-button-color: white;
+  --busy-dialog-button-bg-color: #555;
+  --hovered-busy-dialog-button-bg-color: #777;
   --toast-color: white;
   --toast-border-color: white;
   --toast-info-bg-color: #c84e4e;
@@ -168,6 +174,9 @@
   --busy-dialog-color: white;
   --busy-dialog-bg-color: dimgray;
   --busy-dialog-border-color: white;
+  --busy-dialog-button-color: white;
+  --busy-dialog-button-bg-color: #555;
+  --hovered-busy-dialog-button-bg-color: #777;
   --toast-color: white;
   --toast-border-color: white;
   --toast-info-bg-color: #bc6c25;
@@ -230,6 +239,9 @@
   --busy-dialog-color: white;
   --busy-dialog-bg-color: dimgray;
   --busy-dialog-border-color: white;
+  --busy-dialog-button-color: white;
+  --busy-dialog-button-bg-color: #555;
+  --hovered-busy-dialog-button-bg-color: #777;
   --toast-color: white;
   --toast-border-color: white;
   --toast-info-bg-color: #567ac5;
@@ -292,6 +304,9 @@
   --busy-dialog-color: white;
   --busy-dialog-bg-color: #666;
   --busy-dialog-border-color: white;
+  --busy-dialog-button-color: white;
+  --busy-dialog-button-bg-color: #555;
+  --hovered-busy-dialog-button-bg-color: #777;
   --toast-color: white;
   --toast-border-color: white;
   --toast-info-bg-color: #6a7280;
@@ -354,6 +369,9 @@
   --busy-dialog-color: white;
   --busy-dialog-bg-color: #666;
   --busy-dialog-border-color: white;
+  --busy-dialog-button-color: white;
+  --busy-dialog-button-bg-color: #555;
+  --hovered-busy-dialog-button-bg-color: #777;
   --toast-color: white;
   --toast-border-color: white;
   --toast-info-bg-color: #9c7b54;
@@ -416,6 +434,9 @@
   --busy-dialog-color: white;
   --busy-dialog-bg-color: dimgray;
   --busy-dialog-border-color: white;
+  --busy-dialog-button-color: white;
+  --busy-dialog-button-bg-color: #555;
+  --hovered-busy-dialog-button-bg-color: #777;
   --toast-color: white;
   --toast-border-color: white;
   --toast-info-bg-color: #3f6969;
@@ -478,6 +499,9 @@
   --busy-dialog-color: white;
   --busy-dialog-bg-color: dimgray;
   --busy-dialog-border-color: white;
+  --busy-dialog-button-color: white;
+  --busy-dialog-button-bg-color: #555;
+  --hovered-busy-dialog-button-bg-color: #777;
   --toast-color: white;
   --toast-border-color: white;
   --toast-info-bg-color: #333333;

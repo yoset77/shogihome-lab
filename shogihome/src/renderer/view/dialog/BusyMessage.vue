@@ -2,9 +2,14 @@
   <dialog ref="dialog" class="message-box">
     <div class="message-area">
       <Icon :icon="IconType.BUSY" />
-      <div class="message">{{ t.processingPleaseWait }}</div>
+      <div class="message" role="status">{{ message }}</div>
     </div>
     <div v-if="progressPercent">{{ progressPercent }}%</div>
+    <div v-if="engineStartup" class="main-buttons">
+      <button type="button" :disabled="engineStartup === 'cancelling'" @click="cancel">
+        {{ t.cancel }}
+      </button>
+    </div>
   </dialog>
 </template>
 
@@ -18,9 +23,26 @@ import { useBusyState } from "@/renderer/store/busy";
 
 const busyState = useBusyState();
 const dialog = ref();
+const props = defineProps<{ engineStartup?: "starting" | "cancelling" }>();
+const emit = defineEmits<{ cancel: [] }>();
+
+const message = computed(() => {
+  switch (props.engineStartup) {
+    case "starting":
+      return t.engineStarting;
+    case "cancelling":
+      return t.engineStartupCancelling;
+    default:
+      return t.processingPleaseWait;
+  }
+});
+
+const cancel = () => {
+  if (props.engineStartup === "starting") emit("cancel");
+};
 
 onMounted(() => {
-  showModalDialog(dialog.value);
+  showModalDialog(dialog.value, cancel);
 });
 
 const progressPercent = computed(() => {
@@ -33,5 +55,18 @@ dialog {
   color: var(--busy-dialog-color);
   background-color: var(--busy-dialog-bg-color);
   border-color: var(--busy-dialog-border-color);
+}
+
+/* Keep the cancel button on the busy dialog's fixed palette; the theme-colored
+   default button styling would stand out on the neutral gray dialog. */
+dialog button {
+  color: var(--busy-dialog-button-color);
+  background: linear-gradient(to top, var(--busy-dialog-button-bg-color) 80%, white 140%);
+}
+dialog button:hover:enabled {
+  background: linear-gradient(to top, var(--hovered-busy-dialog-button-bg-color) 80%, white 140%);
+}
+dialog button:disabled {
+  opacity: 0.5;
 }
 </style>

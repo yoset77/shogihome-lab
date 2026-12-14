@@ -571,6 +571,8 @@ export const zh_tw: Texts = {
   autoSearchAnalysisDB: "自動搜尋資料庫",
   exceptGames: "對局中除外",
   processingPleaseWait: "現在處理中。請稍待一會。",
+  engineStarting: "正在啟動引擎…",
+  engineStartupCancelling: "正在取消引擎啟動…",
   bookSessionIsNoLongerAvailable: "定跡工作階段已無法使用。請重新開啟定跡。",
   importingFollowingRecordOrPosition: "將匯入以下棋譜（局面）。",
   supportsKIF_KI2_CSA_USI_SFEN_JKF_USEN: "※支援KIF/KI2/CSA/USI/SFEN/JKF/USEN形式。",

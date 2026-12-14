@@ -1270,6 +1270,66 @@ describe("store/index", () => {
     expect(useErrorStore().hasError).toBeTruthy();
   });
 
+  it("does not start an engine if cancelled while saving the settings", async () => {
+    const saving = Promise.withResolvers<void>();
+    mockAPI.saveResearchSettings.mockReturnValueOnce(saving.promise);
+    const store = createStore();
+    store.startResearch(researchSettings);
+    expect(store.engineStartupState).toBe("starting");
+
+    store.cancelEngineStartup();
+    expect(store.engineStartupState).toBe("cancelling");
+    saving.resolve();
+    await vi.waitFor(() => expect(useBusyState().isBusy).toBe(false));
+    expect(mockResearchManager.launch).not.toHaveBeenCalled();
+    expect(store.researchState).toBe(ResearchState.IDLE);
+    expect(useErrorStore().hasError).toBe(false);
+  });
+
+  it.each(["research", "mate"] as const)(
+    "keeps the %s settings dialog and ignores late startup completion after cancellation",
+    async (mode) => {
+      const completion = Promise.withResolvers<void>();
+      const aborted = vi.fn();
+      const store = createStore();
+      const waitForCleanup = (signal?: AbortSignal) => {
+        signal?.addEventListener("abort", aborted);
+        return completion.promise;
+      };
+      if (mode === "research") {
+        mockAPI.saveResearchSettings.mockResolvedValue();
+        mockResearchManager.launch.mockImplementationOnce((_, signal) => waitForCleanup(signal));
+        store.showResearchDialog();
+        store.startResearch(researchSettings);
+      } else {
+        mockAPI.saveMateSearchSettings.mockResolvedValue();
+        mockMateSearchManager.prototype.start.mockImplementationOnce((_, _record, signal) =>
+          waitForCleanup(signal),
+        );
+        store.showMateSearchDialog();
+        store.startMateSearch(mateSearchSettings);
+      }
+      await Promise.resolve();
+      expect(store.engineStartupState).toBe("starting");
+      store.cancelEngineStartup();
+      store.cancelEngineStartup();
+      expect(aborted).toHaveBeenCalledOnce();
+      expect(store.engineStartupState).toBe("cancelling");
+      expect(useBusyState().isBusy).toBe(true);
+
+      if (mode === "research") completion.resolve();
+      else completion.reject(new Error("Engine startup interrupted"));
+      await vi.waitFor(() => expect(useBusyState().isBusy).toBe(false));
+      expect(store.engineStartupState).toBeUndefined();
+      expect(store.researchState).toBe(
+        mode === "research" ? ResearchState.STARTUP_DIALOG : ResearchState.IDLE,
+      );
+      expect(store.appState).toBe(mode === "mate" ? AppState.MATE_SEARCH_DIALOG : AppState.NORMAL);
+      expect(mockResearchManager.updatePosition).not.toHaveBeenCalled();
+      expect(useErrorStore().hasError).toBe(false);
+    },
+  );
+
   it("startAnalysis/success", async () => {
     mockAPI.saveAnalysisSettings.mockResolvedValue();
     mockAnalysisManager.prototype.start.mockResolvedValue();

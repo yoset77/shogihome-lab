@@ -7,7 +7,11 @@
     <ToastMessage />
     <PwaUpdateNotice />
     <!-- Dialogs -->
-    <BusyMessage v-if="busyState.isBusy" />
+    <BusyMessage
+      v-if="busyState.isBusy"
+      :engine-startup="store.engineStartupState"
+      @cancel="store.cancelEngineStartup()"
+    />
     <InfoMessage v-if="messageStore.hasMessage" />
     <PuzzleResultDialog v-if="store.puzzleResult" />
     <ErrorMessage v-if="errorStore.hasError" />

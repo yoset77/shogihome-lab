@@ -576,6 +576,8 @@ export const vi: Texts = {
   autoSearchAnalysisDB: "Tự động tìm kiếm trong DB",
   exceptGames: "Ngoại trừ lúc chơi",
   processingPleaseWait: "Đang tải, vui lòng chờ.",
+  engineStarting: "Đang khởi động engine…",
+  engineStartupCancelling: "Đang hủy khởi động engine…",
   bookSessionIsNoLongerAvailable: "Định thức không còn khả dụng. Vui lòng mở lại định thức.",
   importingFollowingRecordOrPosition: "Đang nhập kỳ phổ (hoặc thế cờ) dưới đây.",
   supportsKIF_KI2_CSA_USI_SFEN_JKF_USEN: "*Hỗ trợ KIF, KI2, CSA, USI, SFEN, JKF, và USEN.",

@@ -245,6 +245,8 @@ class Store {
   private mateSearchManager = new MateSearchManager();
   private _researchState = ResearchState.IDLE;
   private researchManager = new ResearchManager();
+  private engineStartup?: AbortController;
+  private cancellingEngineStartup = false;
   private _duplicatePositionsSFEN = "";
   private _visionEditSession: VisionEditSession | null = null;
   private isForceStopping = false;
@@ -1530,6 +1532,42 @@ class Store {
     }
   }
 
+  get engineStartupState(): "starting" | "cancelling" | undefined {
+    if (!this.engineStartup) return;
+    return this.cancellingEngineStartup ? "cancelling" : "starting";
+  }
+
+  cancelEngineStartup(): void {
+    if (!this.engineStartup || this.cancellingEngineStartup) return;
+    this.cancellingEngineStartup = true;
+    this.engineStartup.abort();
+  }
+
+  private async startInteractiveEngine(
+    saveSettings: () => Promise<void>,
+    start: (signal: AbortSignal) => Promise<void>,
+    onStarted: () => void,
+    onError: (error: unknown) => void,
+  ): Promise<void> {
+    const controller = new AbortController();
+    const { signal } = controller;
+    this.engineStartup = controller;
+    const busy = useBusyState();
+    busy.retain();
+    try {
+      await saveSettings();
+      signal.throwIfAborted();
+      await start(signal);
+      if (!signal.aborted) onStarted();
+    } catch (error) {
+      if (!signal.aborted) onError(error);
+    } finally {
+      this.engineStartup = undefined;
+      this.cancellingEngineStartup = false;
+      busy.release();
+    }
+  }
+
   showResearchDialog(): void {
     if (this._researchState === ResearchState.IDLE) {
       this._researchState = ResearchState.STARTUP_DIALOG;
@@ -1554,11 +1592,10 @@ class Store {
       useErrorStore().add(new Error("エンジンが設定されていません。"));
       return;
     }
-    useBusyState().retain();
-    api
-      .saveResearchSettings(researchSettings)
-      .then(() => this.researchManager.launch(researchSettings))
-      .then(() => {
+    void this.startInteractiveEngine(
+      () => api.saveResearchSettings(researchSettings),
+      (signal) => this.researchManager.launch(researchSettings, signal),
+      () => {
         this._researchState = ResearchState.RUNNING;
         this.updateResearchPosition();
         const appSettings = useAppSettings();
@@ -1571,13 +1608,11 @@ class Store {
         ) {
           useAppSettings().updateAppSettings({ tab: Tab.PV });
         }
-      })
-      .catch((e) => {
+      },
+      (e) => {
         useErrorStore().add("検討の初期化中にエラーが出ました: " + e);
-      })
-      .finally(() => {
-        useBusyState().release();
-      });
+      },
+    );
   }
 
   stopResearch(): void {
@@ -1763,23 +1798,21 @@ class Store {
       useErrorStore().add(new Error(t.engineNotSelected));
       return;
     }
-    useBusyState().retain();
-    api
-      .saveMateSearchSettings(mateSearchSettings)
-      .then(() => this.mateSearchManager.start(mateSearchSettings, this.recordManager.record))
-      .then(() => {
+    void this.startInteractiveEngine(
+      () => api.saveMateSearchSettings(mateSearchSettings),
+      (signal) =>
+        this.mateSearchManager.start(mateSearchSettings, this.recordManager.record, signal),
+      () => {
         this._appState = AppState.MATE_SEARCH;
         const appSettings = useAppSettings();
         if (appSettings.tab !== Tab.SEARCH && appSettings.tab !== Tab.PV) {
           useAppSettings().updateAppSettings({ tab: Tab.SEARCH });
         }
-      })
-      .catch((e) => {
+      },
+      (e) => {
         useErrorStore().add(e);
-      })
-      .finally(() => {
-        useBusyState().release();
-      });
+      },
+    );
   }
 
   stopMateSearch(): void {

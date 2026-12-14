@@ -573,6 +573,8 @@ export const ja: Texts = {
   autoSearchAnalysisDB: "DB自動検索",
   exceptGames: "対局中以外",
   processingPleaseWait: "処理中です。お待ちください。",
+  engineStarting: "エンジンを起動しています。",
+  engineStartupCancelling: "エンジンの起動をキャンセルしています。",
   bookSessionIsNoLongerAvailable: "定跡セッションが利用できません。定跡を開き直してください。",
   importingFollowingRecordOrPosition: "以下の棋譜(または局面)を取り込みます。",
   supportsKIF_KI2_CSA_USI_SFEN_JKF_USEN:

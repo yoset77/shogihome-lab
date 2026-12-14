@@ -22,6 +22,8 @@ export type LanEngineStatus = "disconnected" | "connecting" | "connected";
 
 const ENGINE_LIST_CACHE_TTL_MS = 30_000;
 const TERMINATE_CONNECT_TIMEOUT_MS = 3_000;
+// Allow the server's transport shutdown deadline (10 seconds) to expire first.
+const ENGINE_STOPPED_TIMEOUT_MS = 11_000;
 
 const timeout = (timeoutMs: number, message: string): Promise<never> =>
   new Promise((_, reject) => {
@@ -30,6 +32,7 @@ const timeout = (timeoutMs: number, message: string): Promise<never> =>
 
 export class LanEngine {
   private ws: WebSocket | null = null;
+  private cancelConnect?: () => void;
   private onMessageHandler: MessageHandler | null = null;
   private messageListeners: MessageListener[] = [];
   private engineListCache: LanEngineInfo[] | null = null;
@@ -37,6 +40,7 @@ export class LanEngine {
   private reconnectAttempts = 0;
   private reconnectTimeout: number | null = null;
   private isExplicitlyClosed = true;
+  private terminatingEngine = false;
   private _status: LanEngineStatus = "disconnected";
   private statusListeners: ((status: LanEngineStatus) => void)[] = [];
   private commandQueue: string[] = [];
@@ -50,6 +54,8 @@ export class LanEngine {
   private pendingSearch?: SearchRequest;
   private pendingCancellation?: CancelSearchRequest;
   private pendingStop?: StopSearchRequest;
+  private startEngineDelivered = false;
+  private pendingStartEngine?: string;
 
   stopSearch(request: StopSearchRequest) {
     this.pendingStop = request;
@@ -136,7 +142,11 @@ export class LanEngine {
   }
 
   private onVisibilityChange = () => {
-    if (document.visibilityState === "visible" && !this.isExplicitlyClosed) {
+    if (
+      document.visibilityState === "visible" &&
+      !this.isExplicitlyClosed &&
+      !this.terminatingEngine
+    ) {
       this.clearReconnect();
       this.reconnectAttempts = 0;
       if (this.ws) {
@@ -217,6 +227,13 @@ export class LanEngine {
       }
 
       let connected = false;
+      const finish = (error?: Error) => {
+        window.clearTimeout(timeoutId);
+        if (this.cancelConnect === cancel) this.cancelConnect = undefined;
+        if (error) reject(error);
+        else resolve();
+      };
+      const cancel = () => finish(new Error("WebSocket connection cancelled"));
       const timeoutId = window.setTimeout(() => {
         if (!connected) {
           if (this.ws === ws) {
@@ -231,18 +248,19 @@ export class LanEngine {
               this.scheduleReconnect();
             }
           }
-          reject(new Error("WebSocket connection timeout"));
+          finish(new Error("WebSocket connection timeout"));
         }
       }, 10000);
+      this.cancelConnect = cancel;
 
       ws.onopen = () => {
+        if (this.ws !== ws) return;
         connected = true;
-        window.clearTimeout(timeoutId);
+        finish();
         this.reconnectAttempts = 0;
         this.setStatus("connected");
         this.flushCommandQueue();
         this.startHeartbeat(ws);
-        resolve();
       };
 
       ws.onmessage = (event) => {
@@ -270,7 +288,9 @@ export class LanEngine {
 
       ws.onclose = (event) => {
         if (!connected) {
-          window.clearTimeout(timeoutId);
+          finish(
+            new Error(`WebSocket connection closed: code=${event.code} reason=${event.reason}`),
+          );
           if (this.ws === ws) {
             this.ws = null;
             this.setStatus("disconnected");
@@ -278,9 +298,6 @@ export class LanEngine {
               this.scheduleReconnect();
             }
           }
-          reject(
-            new Error(`WebSocket connection closed: code=${event.code} reason=${event.reason}`),
-          );
           return;
         }
         if (this.ws === ws) {
@@ -302,7 +319,7 @@ export class LanEngine {
       ws.onerror = () => {
         api.log(LogLevel.ERROR, `WebSocket error (readyState=${ws.readyState})`);
         if (!connected) {
-          window.clearTimeout(timeoutId);
+          finish(new Error("WebSocket connection error"));
           if (this.ws === ws) {
             ws.onopen = null;
             ws.onmessage = null;
@@ -315,7 +332,6 @@ export class LanEngine {
               this.scheduleReconnect();
             }
           }
-          reject(new Error("WebSocket connection error"));
         }
       };
     });
@@ -367,7 +383,7 @@ export class LanEngine {
   }
 
   private scheduleReconnect() {
-    if (this.reconnectTimeout !== null) return;
+    if (this.reconnectTimeout !== null || this.terminatingEngine) return;
 
     const delay = Math.min(1000 * Math.pow(2, this.reconnectAttempts), 30000);
 
@@ -391,12 +407,15 @@ export class LanEngine {
     this.pendingSearch = undefined;
     this.pendingCancellation = undefined;
     this.pendingStop = undefined;
+    this.startEngineDelivered = false;
+    this.pendingStartEngine = undefined;
     this.snapshot = undefined;
     this.synchronized = false;
     this.isExplicitlyClosed = true;
     this.removeListeners();
     this.clearReconnect();
     this.stopHeartbeat();
+    this.cancelConnect?.();
     if (this.ws) {
       if (this.ws.readyState === WebSocket.OPEN) {
         this.flushCommandQueue();
@@ -461,8 +480,20 @@ export class LanEngine {
     });
   }
 
-  async terminateEngine(): Promise<void> {
+  // Returns true only when the server confirmed the engine stop within the deadline
+  // (requires waitForStopped); false when the confirmation was requested but not
+  // obtained, or not requested at all.
+  async terminateEngine(waitForStopped = false): Promise<boolean> {
+    this.terminatingEngine = true;
     this.clearReconnect();
+    // Never replay a cancelled startup or its USI commands on the teardown socket.
+    if (waitForStopped) {
+      this.commandQueue = [];
+      this.pendingStartEngine = undefined;
+      this.pendingSearch = undefined;
+      this.pendingStop = undefined;
+      this.pendingCancellation = undefined;
+    }
     try {
       if (this.ws && this.ws.readyState === WebSocket.CONNECTING) {
         await this.waitForSocketOpen(this.ws, TERMINATE_CONNECT_TIMEOUT_MS);
@@ -481,32 +512,88 @@ export class LanEngine {
         }
       }
       if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+        // Only wait for the stop notice when a start_engine actually reached the
+        // server; otherwise no engine exists for this session.
+        if (waitForStopped && this.startEngineDelivered) {
+          return await this.stopAndWaitForEngine(this.ws);
+        }
         this.ws.send(encodeClientRelayMessage({ type: "stopEngine" }));
       }
     } catch (e) {
       api.log(LogLevel.WARN, `Failed to send stop_engine before disconnect: ${String(e)}`);
     } finally {
       this.disconnect();
+      this.terminatingEngine = false;
     }
+    return false;
   }
 
-  private sendRelayMessage(message: ClientRelayMessage) {
+  private stopAndWaitForEngine(ws: WebSocket): Promise<boolean> {
+    // A terminating server session no longer answers heartbeat pings.
+    this.stopHeartbeat();
+    return new Promise((resolve) => {
+      // Cleanup handles are registered after finish is declared so the immediate
+      // status-listener invocation below can never touch an uninitialized binding.
+      const cleanup: { timer?: number; unsubscribe?: () => void } = {};
+      let settled = false;
+      const finish = (stopped: boolean) => {
+        if (settled) return;
+        settled = true;
+        if (cleanup.timer !== undefined) window.clearTimeout(cleanup.timer);
+        this.removeMessageListener(listener);
+        cleanup.unsubscribe?.();
+        resolve(stopped);
+      };
+      const listener: MessageListener = (message) => {
+        if (message.type !== "notice" || message.notice !== "engineStopped") return false;
+        finish(true);
+        return true;
+      };
+      cleanup.timer = window.setTimeout(() => finish(false), ENGINE_STOPPED_TIMEOUT_MS);
+      cleanup.unsubscribe = this.subscribeStatus(() => {
+        if (this.ws !== ws) finish(false);
+      });
+      if (settled) return;
+      this.addMessageListener(listener);
+      try {
+        ws.send(encodeClientRelayMessage({ type: "stopEngine" }));
+      } catch (e) {
+        api.log(LogLevel.WARN, `Failed to send stop_engine before disconnect: ${String(e)}`);
+        finish(false);
+      }
+    });
+  }
+
+  private sendRelayMessage(message: ClientRelayMessage): boolean {
     let command: string;
     try {
       command = encodeClientRelayMessage(message);
     } catch (e) {
       api.log(LogLevel.WARN, `Invalid relay message blocked: ${String(e)}`);
-      return;
+      return false;
     }
+    const delivered = this.sendCommand(command);
+    // Track whether a start_engine reached the server so teardown can skip the
+    // stop-confirmation wait when no engine was ever started for this session.
+    if (message.type === "startEngine") {
+      if (delivered) this.startEngineDelivered = true;
+      else this.pendingStartEngine = command;
+    }
+    return delivered;
+  }
+
+  // Returns true when the command was delivered to an open socket; false when buffered.
+  private sendCommand(command: string): boolean {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       try {
         this.ws.send(command);
-        return;
+        return true;
       } catch (e) {
         api.log(LogLevel.WARN, `Failed to send relay command, buffering: ${String(e)}`);
       }
     }
     this.commandQueue.push(command);
+    return false;
   }
 
   sendUsiCommand(command: string) {
@@ -525,6 +612,10 @@ export class LanEngine {
       if (command) {
         try {
           this.ws.send(command);
+          if (command === this.pendingStartEngine) {
+            this.pendingStartEngine = undefined;
+            this.startEngineDelivered = true;
+          }
         } catch (e) {
           this.commandQueue.unshift(command);
           api.log(LogLevel.ERROR, `Failed to flush buffered command: ${String(e)}`);

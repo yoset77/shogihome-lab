@@ -62,10 +62,11 @@ export class ResearchManager {
     return this;
   }
 
-  async launch(settings: ResearchSettings) {
+  async launch(settings: ResearchSettings, signal?: AbortSignal) {
     if (this.closingPromise) {
       await this.closingPromise;
     }
+    signal?.throwIfAborted();
     this.settings = settings;
 
     // Validation
@@ -104,27 +105,36 @@ export class ResearchManager {
               this.onUpdateSearchInfo(type, info);
             }
           },
-          (e) => this.onError(e),
+          (e) => {
+            if (!signal?.aborted) this.onError(e);
+          },
         ),
         paused: false,
       };
     });
 
-    // エンジンを起動する。
+    const engines = this.engines;
+    const cancel = () => {
+      if (this.engines === engines) void this.close(true);
+    };
+    signal?.addEventListener("abort", cancel, { once: true });
     try {
-      await Promise.all(this.engines.map((engine) => engine.usi.launch()));
+      await Promise.all(engines.map((engine) => engine.usi.launch()));
+      signal?.throwIfAborted();
+      if (this.engines !== engines) return;
       if (settings.overrideMultiPV) {
-        await Promise.all(this.engines.map((engine) => engine.usi.setMultiPV(settings.multiPV)));
+        await Promise.all(engines.map((engine) => engine.usi.setMultiPV(settings.multiPV)));
+        signal?.throwIfAborted();
+        if (this.engines !== engines) return;
       }
-      await Promise.all(this.engines.map((engine) => engine.usi.readyNewGame()));
-      if (this.stopping) {
-        await this.close();
-        return;
-      }
-      this.ready = true;
+      await Promise.all(engines.map((engine) => engine.usi.readyNewGame()));
+      signal?.throwIfAborted();
+      if (this.engines === engines) this.ready = true;
     } catch (e) {
-      await this.close();
+      await (this.engines === engines ? this.close() : this.closingPromise);
       throw e;
+    } finally {
+      signal?.removeEventListener("abort", cancel);
     }
   }
 
@@ -269,7 +279,7 @@ export class ResearchManager {
     }
   }
 
-  close(): Promise<void> {
+  close(waitForStopped = false): Promise<void> {
     if (this.closingPromise) {
       return this.closingPromise;
     }
@@ -282,7 +292,7 @@ export class ResearchManager {
     this.engines = [];
     enginesToClose.forEach((engine) => clearTimeout(engine.timer));
     this.closingPromise = Promise.allSettled(
-      enginesToClose.map((engine) => engine.usi.close()),
+      enginesToClose.map((engine) => engine.usi.close(waitForStopped)),
     ).then((results) => {
       results.forEach((result) => {
         if (result.status === "rejected") {

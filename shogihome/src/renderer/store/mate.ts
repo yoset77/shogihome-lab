@@ -13,6 +13,7 @@ type ErrorCallback = (e: unknown) => void;
 
 export class MateSearchManager {
   private engine: LanPlayer | null = null;
+  private closingPromise?: Promise<void>;
   private onNotImplemented: NotImplementedCallback = () => {
     /* noop */
   };
@@ -55,7 +56,11 @@ export class MateSearchManager {
     return this;
   }
 
-  async start(settings: MateSearchSettings, record: ImmutableRecord) {
+  async start(settings: MateSearchSettings, record: ImmutableRecord, signal?: AbortSignal) {
+    if (this.closingPromise) {
+      await this.closingPromise;
+    }
+    signal?.throwIfAborted();
     // Validation
     const engineId = settings.usi && getLanEngineId(settings.usi.uri, "mate");
     if (!settings.usi || !engineId) {
@@ -69,48 +74,58 @@ export class MateSearchManager {
       settings.usi.name,
       appSettings.engineTimeoutSeconds,
       undefined,
-      (e) => this.onError(e),
+      (e) => {
+        if (!signal?.aborted) this.onError(e);
+      },
     );
+    // Read back the store's proxy so identity checks use the same reference.
+    const engine = this.engine;
     const maxSeconds = settings.enableMaxSeconds ? settings.maxSeconds : undefined;
+    const cancel = () => {
+      if (this.engine === engine) void this.close(true);
+    };
+    const finish = (notify: () => void) => {
+      if (this.engine !== engine) return;
+      void this.close();
+      notify();
+    };
+    signal?.addEventListener("abort", cancel, { once: true });
     try {
-      await this.engine.launch();
-      await this.engine.readyNewGame();
-      await this.engine.startMateSearch(record.position, record.usi, maxSeconds, {
-        onCheckmate: (moves) => {
-          this.close();
-          this.onCheckmate(moves);
-        },
-        onNotImplemented: () => {
-          this.close();
-          this.onNotImplemented();
-        },
-        onTimeout: () => {
-          this.close();
-          this.onTimeout();
-        },
-        onNoMate: () => {
-          this.close();
-          this.onNoMate();
-        },
-        onError: (e: unknown) => {
-          this.close();
-          this.onError(e);
-        },
+      await engine.launch();
+      signal?.throwIfAborted();
+      if (this.engine !== engine) return;
+      await engine.readyNewGame();
+      signal?.throwIfAborted();
+      if (this.engine !== engine) return;
+      await engine.startMateSearch(record.position, record.usi, maxSeconds, {
+        onCheckmate: (moves) => finish(() => this.onCheckmate(moves)),
+        onNotImplemented: () => finish(this.onNotImplemented),
+        onTimeout: () => finish(this.onTimeout),
+        onNoMate: () => finish(this.onNoMate),
+        onError: (e) => finish(() => this.onError(e)),
       });
+      signal?.throwIfAborted();
     } catch (e) {
-      this.close();
+      await (this.engine === engine ? this.close() : this.closingPromise);
       throw e;
+    } finally {
+      signal?.removeEventListener("abort", cancel);
     }
   }
 
-  close() {
-    this.engine
-      ?.close()
-      .then(() => {
-        this.engine = null;
-      })
+  close(waitForStopped = false): Promise<void> {
+    if (this.closingPromise) return this.closingPromise;
+    const engine = this.engine;
+    if (!engine) return Promise.resolve();
+    this.engine = null;
+    this.closingPromise = engine
+      .close(waitForStopped)
       .catch((e) => {
         this.onError(e);
+      })
+      .finally(() => {
+        this.closingPromise = undefined;
       });
+    return this.closingPromise;
   }
 }

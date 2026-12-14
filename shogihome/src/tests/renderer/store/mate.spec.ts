@@ -1,4 +1,5 @@
 import { Record } from "tsshogi";
+import { reactive } from "vue";
 import { MateSearchManager } from "@/renderer/store/mate";
 import { defaultMateSearchSettings } from "@/common/settings/mate";
 import type { MateHandler } from "@/renderer/players/player";
@@ -39,7 +40,7 @@ describe("LAN mate search manager", () => {
     ["lan-engine", "mate"],
   ])("starts %s through LAN and closes after its result", async (uri, id) => {
     const onNoMate = vi.fn();
-    const manager = new MateSearchManager().on("noMate", onNoMate);
+    const manager = reactive(new MateSearchManager().on("noMate", onNoMate));
     const record = new Record();
     await manager.start(
       {
@@ -79,4 +80,37 @@ describe("LAN mate search manager", () => {
     ).rejects.toThrow();
     expect(player.construct).not.toHaveBeenCalled();
   });
+
+  it.each(["launch", "readyNewGame"] as const)(
+    "cancels during %s and waits for cleanup before restarting",
+    async (stage) => {
+      const manager = reactive(new MateSearchManager());
+      const controller = new AbortController();
+      const pending = Promise.withResolvers<void>();
+      const closed = Promise.withResolvers<void>();
+      const settings = {
+        ...defaultMateSearchSettings(),
+        usi: { uri: "lan-engine:test", name: "Mate" },
+      };
+      player[stage].mockReturnValueOnce(pending.promise);
+      player.close.mockReturnValueOnce(closed.promise);
+
+      const request = manager.start(settings, new Record(), controller.signal);
+      await vi.waitFor(() => expect(player[stage]).toHaveBeenCalledOnce());
+      controller.abort();
+      expect(player.close).toHaveBeenCalledExactlyOnceWith(true);
+      pending.resolve();
+      const retry = manager.start(settings, new Record());
+      await Promise.resolve();
+      expect(player.construct).toHaveBeenCalledOnce();
+      expect(player.startMateSearch).not.toHaveBeenCalled();
+
+      closed.resolve();
+      await expect(request).rejects.toMatchObject({ name: "AbortError" });
+      await retry;
+      expect(player.construct).toHaveBeenCalledTimes(2);
+      expect(player.startMateSearch).toHaveBeenCalledOnce();
+      await manager.close();
+    },
+  );
 });
