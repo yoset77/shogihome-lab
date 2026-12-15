@@ -1,4 +1,5 @@
 import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
+import { decodeKifuPrecedents } from "@/common/file/kifu_statistics";
 import {
   initDatabase,
   closeDatabase,
@@ -6,6 +7,7 @@ import {
   deleteKifuFile,
   getKifuFileByPath,
   searchKifu,
+  getKifuPrecedents,
   getKifuSearchCount,
   getKifuSearchStatistics,
   getKifuSearchFilePaths,
@@ -280,6 +282,83 @@ describe("server/database/kifu_index", () => {
     expect(getKifuSearchFilePaths(query, { strict: true, limit: 1 })).toEqual(paths.slice(0, 2));
     expect(getKifuSearchFilePaths(query, { strict: true, limit: 3 })).toEqual(paths);
   });
+
+  it("keeps variation-only matches in position search but excludes them from precedents", () => {
+    const query = { sfenHash: 200n, sfen: "variation" };
+    upsertKifuFile({ ...makeMetadata("variation.kif"), outcome: "whiteWin" }, [
+      { sfen_hash: 200n, sfen: "variation", ply: 4, next_move: "☗５六歩", is_variation: true },
+    ]);
+
+    expect(searchKifu(query)).toMatchObject([
+      { file_path: "variation.kif", matched_is_variation: true },
+    ]);
+    expect(getKifuPrecedents(query)).toMatchObject({
+      total: 0,
+      outcomes: { whiteWin: 0 },
+      nextMoves: [],
+      results: [],
+    });
+  });
+
+  it("aggregates all precedents but only returns the first 100 representative matches", () => {
+    const query = { sfenHash: 200n, sfen: "shared" };
+    const position = { sfen_hash: 200n, sfen: "shared", ply: 10, next_move: "☗２五歩" };
+    for (let i = 0; i < 100; i++) {
+      upsertKifuFile({ ...makeMetadata(`${i}.kif`), outcome: "blackWin" }, [
+        position,
+        { ...position, ply: 2, next_move: "☗５六歩" },
+      ]);
+    }
+    upsertKifuFile({ ...makeMetadata("latest.kif"), start_date: "2025/01/01", outcome: "draw" }, [
+      { ...position, next_move: "" },
+    ]);
+    upsertKifuFile({ ...makeMetadata("old.kif"), start_date: undefined }, [
+      { ...position, next_move: undefined },
+    ]);
+    upsertKifuFile(makeMetadata("collision.kif"), [{ ...position, sfen: "other" }]);
+
+    const response = getKifuPrecedents(query);
+    expect(decodeKifuPrecedents(response)).toEqual(response);
+    expect(response.total).toBe(102);
+    expect(response.outcomes).toEqual({
+      blackWin: 100,
+      whiteWin: 0,
+      draw: 1,
+      none: 0,
+      unindexed: 1,
+    });
+    expect(response.nextMoves).toEqual([
+      { move: "☗２五歩", count: 100 },
+      { move: "", count: 1 },
+      { move: null, count: 1 },
+    ]);
+    expect(response.results).toHaveLength(100);
+    expect(response.results.map((row) => row.file_path)).toEqual(
+      searchKifu(query).map((row) => row.file_path),
+    );
+    expect(response.results[0]).toMatchObject({
+      file_path: "latest.kif",
+      next_move: "",
+      matched_ply: 10,
+    });
+    expect(response.results[1]).toMatchObject({
+      next_move: "☗２五歩",
+      matched_ply: 10,
+    });
+  });
+
+  it("distinguishes empty precedents from an unavailable index", () => {
+    const query = { sfen: "missing", sfenHash: 0n };
+    expect(decodeKifuPrecedents(getKifuPrecedents(query))).toMatchObject({
+      total: 0,
+      results: [],
+      nextMoves: [],
+      outcomes: { blackWin: 0, whiteWin: 0, draw: 0, none: 0, unindexed: 0 },
+    });
+    closeDatabase();
+    expect(() => getKifuPrecedents(query)).toThrow("unavailable");
+  });
+
   it("distinguishes unavailable search indexes from empty matches for batch enumeration", () => {
     expect(getKifuSearchFilePaths({ player1: "missing" }, { strict: true })).toEqual([]);
     closeDatabase();

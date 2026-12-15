@@ -819,6 +819,12 @@ export const en: Texts = {
   kifuNoContinuation: "No continuation",
   kifuNextMoveUnavailable: "Not indexed yet",
   kifuVariation: "Variation",
+  precedents: "Precedents",
+  noPrecedents: "No precedents found.",
+  nPrecedentGames: (n: number) => `${n} games`,
+  precedentsSearchFailed: "Failed to search precedents.",
+  precedentsPaused: "Precedent search will resume when the current activity ends.",
+  precedentsRetrying: "Search rate limit reached. Retrying automatically shortly.",
   keyword: "Keyword",
   nKifuFound(n: number) {
     return `${n} kifu found.`;

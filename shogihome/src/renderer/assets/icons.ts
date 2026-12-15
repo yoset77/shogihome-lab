@@ -61,6 +61,7 @@ export enum IconType {
   REFRESH = "refresh",
   ROBOT = "robot",
   TRASH = "trash",
+  PRECEDENTS = "precedents",
 }
 
 export const iconSourceMap = {
@@ -124,6 +125,7 @@ export const iconSourceMap = {
   [IconType.REFRESH]: "icon/refresh_FILL0.svg",
   [IconType.ROBOT]: "icon/smart_toy_FILL0.svg",
   [IconType.TRASH]: "icon/delete_FILL0.svg",
+  [IconType.PRECEDENTS]: "icon/database_search.svg",
 };
 
 Object.values(iconSourceMap).forEach((source) => {

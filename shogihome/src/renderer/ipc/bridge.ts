@@ -1,6 +1,6 @@
 import { type BookFilterCapabilities, BookLoadingMode } from "@/common/book";
 import { RecordFileFormat, KifuSearchResult, KifuListEntry } from "@/common/file/record";
-import type { KifuSearchStatistics } from "@/common/file/kifu_statistics";
+import type { KifuPrecedents, KifuSearchStatistics } from "@/common/file/kifu_statistics";
 import { LogLevel } from "@/common/log";
 import type {
   KifuSearchQuery,
@@ -81,6 +81,7 @@ export interface Bridge {
   ): Promise<KifuSearchResult[]>;
   countServerKifu(params: KifuSearchQuery): Promise<number>;
   getServerKifuStatistics(params: KifuSearchQuery): Promise<KifuSearchStatistics>;
+  getServerKifuPrecedents(sfen: string): Promise<KifuPrecedents>;
   startServerKifuSfenExport(params: SfenExportRequest): Promise<SfenExportJobStatus>;
   getServerKifuSfenExport(jobId: string): Promise<SfenExportJobStatus>;
   cancelServerKifuSfenExport(jobId: string): Promise<void>;

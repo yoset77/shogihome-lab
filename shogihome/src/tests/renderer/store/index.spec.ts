@@ -2681,13 +2681,21 @@ describe("store/index", () => {
       };
 
       store.showKifuPreviewDialog(request);
+
+      expect(store.kifuPreview).toEqual(request);
+      expect(store.appState).toBe(AppState.NORMAL);
+      expect(store.record.position.sfen).toBe(originalSfen);
+
+      store.closeKifuPreviewDialog();
+
       expect(store.kifuPreview).toBeUndefined();
+      expect(store.appState).toBe(AppState.NORMAL);
+      expect(store.record.position.sfen).toBe(originalSfen);
 
       store.showServerKifuDialog();
       store.showKifuPreviewDialog(request);
 
       expect(store.kifuPreview).toEqual(request);
-      expect(store.record.position.sfen).toBe(originalSfen);
 
       store.closeKifuPreviewDialog();
 

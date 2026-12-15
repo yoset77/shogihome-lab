@@ -51,6 +51,7 @@
             Tab.SEARCH,
             Tab.PV,
             Tab.ANALYSIS_DB,
+            Tab.PRECEDENTS,
             Tab.CHART,
             Tab.PERCENTAGE_CHART,
           ]"
@@ -79,7 +80,7 @@
                 class="left-split-pane left-split-top"
                 :style="{ height: `${tabPaneSizeLeftTop.height}px` }"
                 :size="tabPaneSizeLeftTop"
-                :visible-tabs="[Tab.RECORD_INFO, Tab.SEARCH, Tab.PV]"
+                :visible-tabs="[Tab.RECORD_INFO, Tab.SEARCH, Tab.PV, Tab.PRECEDENTS]"
                 :active-tab="viewSettings.tab"
                 :allow-puzzle="true"
                 @on-change-tab="onChangeTab"
@@ -94,7 +95,7 @@
               v-else
               class="full"
               :size="tabPaneSize"
-              :visible-tabs="[Tab.RECORD_INFO, Tab.SEARCH, Tab.PV, Tab.ANALYSIS_DB]"
+              :visible-tabs="[Tab.RECORD_INFO, Tab.SEARCH, Tab.PV, Tab.ANALYSIS_DB, Tab.PRECEDENTS]"
               :active-tab="viewSettings.tab"
               :allow-puzzle="true"
               @on-change-tab="onChangeTab"

@@ -813,6 +813,12 @@ export const vi: Texts = {
   kifuNoContinuation: "Không có nước tiếp theo",
   kifuNextMoveUnavailable: "Chưa lập chỉ mục",
   kifuVariation: "Biến thể",
+  precedents: "Tiền lệ",
+  noPrecedents: "Không có tiền lệ.",
+  nPrecedentGames: (n: number) => `${n} ván`,
+  precedentsSearchFailed: "Tìm kiếm tiền lệ thất bại.",
+  precedentsPaused: "Tìm kiếm tiền lệ sẽ tiếp tục khi hoạt động hiện tại kết thúc.",
+  precedentsRetrying: "Đã đạt giới hạn số lần tìm kiếm. Sẽ tự động thử lại sau giây lát.",
   keyword: "Từ khóa",
   nKifuFound(n: number) {
     return `Đã tìm thấy ${n} kỳ phổ.`;

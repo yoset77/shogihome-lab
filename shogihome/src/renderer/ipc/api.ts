@@ -12,7 +12,7 @@ import type {
   SfenExportRequest,
 } from "@/common/file/sfen_export";
 import { RecordFileHistory } from "@/common/file/history";
-import type { KifuSearchStatistics } from "@/common/file/kifu_statistics";
+import type { KifuPrecedents, KifuSearchStatistics } from "@/common/file/kifu_statistics";
 import type {
   ServerDirectoryEntry,
   ServerDirectoryList,
@@ -113,6 +113,7 @@ export interface API {
   }): Promise<KifuSearchResult[]>;
   countServerKifu(params: KifuSearchQuery): Promise<number>;
   getServerKifuStatistics(params: KifuSearchQuery): Promise<KifuSearchStatistics>;
+  getServerKifuPrecedents(sfen: string): Promise<KifuPrecedents>;
   startServerKifuSfenExport(params: SfenExportRequest): Promise<SfenExportJobStatus>;
   getServerKifuSfenExport(jobId: string): Promise<SfenExportJobStatus>;
   cancelServerKifuSfenExport(jobId: string): Promise<void>;
@@ -272,6 +273,9 @@ const api: API = {
   },
   getServerKifuStatistics(params: KifuSearchQuery): Promise<KifuSearchStatistics> {
     return bridge.getServerKifuStatistics(params);
+  },
+  getServerKifuPrecedents(sfen: string): Promise<KifuPrecedents> {
+    return bridge.getServerKifuPrecedents(sfen);
   },
   startServerKifuSfenExport(params: SfenExportRequest): Promise<SfenExportJobStatus> {
     return bridge.startServerKifuSfenExport(params);

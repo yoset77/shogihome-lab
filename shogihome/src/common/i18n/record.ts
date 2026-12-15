@@ -76,3 +76,8 @@ export function getRecordMetadataName(key: RecordMetadataKey): string {
 export function getKifuOutcomeName(outcome: KifuOutcome): string {
   return outcome === "none" ? t.kifuOutcomeNone : t[outcome];
 }
+
+export function getKifuNextMoveName(move: string | null | undefined, isVariation = false): string {
+  const name = move == null ? t.kifuNextMoveUnavailable : move || t.kifuNoContinuation;
+  return isVariation ? `${name} (${t.kifuVariation})` : name;
+}

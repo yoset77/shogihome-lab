@@ -811,6 +811,12 @@ export const ja: Texts = {
   kifuNoContinuation: "続きなし",
   kifuNextMoveUnavailable: "未取得",
   kifuVariation: "変化",
+  precedents: "前例",
+  noPrecedents: "前例はありません。",
+  nPrecedentGames: (n: number) => `${n}局`,
+  precedentsSearchFailed: "前例の検索に失敗しました。",
+  precedentsPaused: "現在の操作が終了すると前例の検索を再開します。",
+  precedentsRetrying: "検索回数の上限に達しました。しばらくすると自動で再検索します。",
   keyword: "キーワード",
   nKifuFound(n: number) {
     return `${n} 件見つかりました。`;

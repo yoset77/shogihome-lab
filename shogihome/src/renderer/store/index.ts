@@ -532,7 +532,7 @@ class Store {
   }
 
   showKifuPreviewDialog(request: KifuPreviewRequest): void {
-    if (this.appState === AppState.SERVER_KIFU_DIALOG) {
+    if (this.appState === AppState.NORMAL || this.appState === AppState.SERVER_KIFU_DIALOG) {
       this._kifuPreview = request;
     }
   }
