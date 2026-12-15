@@ -763,6 +763,12 @@ export type Texts = {
   kifuNoContinuation: string;
   kifuNextMoveUnavailable: string;
   kifuVariation: string;
+  precedents: string;
+  noPrecedents: string;
+  nPrecedentGames: (n: number) => string;
+  precedentsSearchFailed: string;
+  precedentsPaused: string;
+  precedentsRetrying: string;
   keyword: string;
   nKifuFound: (n: number) => string;
   indexingKifuProgress: (total: number, indexed: number) => string;

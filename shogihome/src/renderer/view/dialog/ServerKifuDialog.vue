@@ -317,12 +317,7 @@ export function getServerKifuBoardControlScale(boardSize: number, isMobile: bool
                 <span v-else class="metadata-item"> {{ t.strategy }}: {{ t.unclassified }} </span>
                 <span v-if="lastExecutedSearch?.sfen" class="metadata-item next-move">
                   {{ t.nextMoves }}:
-                  {{
-                    entry.next_move == null
-                      ? t.kifuNextMoveUnavailable
-                      : entry.next_move || t.kifuNoContinuation
-                  }}
-                  <template v-if="entry.matched_is_variation">({{ t.kifuVariation }})</template>
+                  {{ getKifuNextMoveName(entry.next_move, entry.matched_is_variation) }}
                 </span>
               </div>
             </div>
@@ -374,7 +369,7 @@ export function getServerKifuBoardControlScale(boardSize: number, isMobile: bool
 </template>
 
 <script setup lang="ts">
-import { getKifuOutcomeName, t } from "@/common/i18n";
+import { getKifuNextMoveName, getKifuOutcomeName, t } from "@/common/i18n";
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useStore } from "@/renderer/store";
 import api from "@/renderer/ipc/api";

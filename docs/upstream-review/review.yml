@@ -801,6 +801,27 @@ candidates:
     status: optional
     next: 要望が出たら既存キーとの競合と対応OSでの操作を評価する。
 
+  - sources:
+      - https://github.com/sunfish-shogi/shogihome/pull/1946
+    summary: 「前例」タブ（同一局面を含む棋譜を検索する機能）
+    status: closed
+    assessed_lab_sha: c0b590c87971af2ee11c3bc0acd00f047ecb8ca9
+    targets:
+      - shogihome/src/renderer/view/tab/Precedents.vue
+      - shogihome/src/renderer/view/main/TabPane.vue
+      - shogihome/src/renderer/view/main/StandardLayout.vue
+      - shogihome/src/renderer/store/index.ts
+      - shogihome/src/tests/renderer/view/tab/precedents.spec.ts
+    evidence: >-
+      upstreamはWASM（record-index、KIFのみ）・utilityProcessホスト・セグメント索引・複数ルート管理を含む大規模PRだが、
+      前例タブ自体は「局面検索の概要と一覧、選択した棋譜を開く」だけに依存する。
+      Labのkifu_indexはKIFU_DIRを同期して局面検索・件数・統計（勝敗・代表次手の集計）APIを既に提供し、
+      棋譜プレビュー（matchedPly/matchedSfen）も既存であることを確認。
+    resolution: >-
+      WASM・セグメント索引・複数ルート管理・検索セッションは移植せず、Labの既存索引を使う前例専用APIで全件の勝敗・次手と件数を限定した一覧を取得。
+      対象はLabの意味論のまま本譜の一致に限定し、通常の棋譜検索では変化内の一致も含む。勝敗は結果なしと勝敗未集計（unindexed）を分けて表示する。
+      行クリックでは既存プレビューを開き（NORMAL状態からの表示を許可）、タブはPC版レイアウト（StandardLayout）のみに置く。
+
 # Fixed historical reference, independent of the evolving candidate list.
 initial_audit:
   date: "2026-10-16"

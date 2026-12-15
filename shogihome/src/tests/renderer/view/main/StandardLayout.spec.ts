@@ -210,6 +210,7 @@ describe("StandardLayout", () => {
     const wrapper = mountLayout();
     expect(wrapper.find(".left-split").exists()).toBe(false);
     expect(wrapper.getComponent(TabPane).props("visibleTabs")).toContain(Tab.ANALYSIS_DB);
+    expect(wrapper.getComponent(TabPane).props("visibleTabs")).toContain(Tab.PRECEDENTS);
   });
 
   describe("2x2 layout", () => {
@@ -227,6 +228,7 @@ describe("StandardLayout", () => {
         Tab.RECORD_INFO,
         Tab.SEARCH,
         Tab.PV,
+        Tab.PRECEDENTS,
       ]);
       expect(left.getComponent(AnalysisDB).isVisible()).toBe(true);
     });

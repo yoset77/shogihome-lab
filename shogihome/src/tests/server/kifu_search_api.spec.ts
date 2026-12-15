@@ -23,6 +23,13 @@ const kifuIndexMock = vi.hoisted(() => ({
   closeDatabase: vi.fn(),
   getKifuCount: vi.fn(() => 0),
   searchKifu: vi.fn(() => [] as unknown[]),
+  getKifuPrecedents: vi.fn(() => ({
+    sfen: "normalized sfen",
+    total: 0,
+    outcomes: { blackWin: 0, whiteWin: 0, draw: 0, none: 0, unindexed: 0 },
+    nextMoves: [],
+    results: [],
+  })),
   getKifuSearchCount: vi.fn(() => 0),
   getKifuSearchStatistics: vi.fn(() => ({
     total: 1,
@@ -122,6 +129,41 @@ describe("Kifu search API", () => {
       limit: undefined,
       offset: undefined,
     });
+  });
+
+  it.each(["", "?sfen=", "?sfen=invalid", "?sfen=a&sfen=b", `?sfen=${"a".repeat(1025)}`])(
+    "requires one valid position for precedents: %s",
+    async (query) => {
+      sfenMock.getNormalizedSfenAndHash.mockReturnValue(null);
+      const response = await requestApp(app, "GET", `/api/kifu/precedents${query}`, { host });
+      expect(response.status).toBe(400);
+      expect(kifuIndexMock.getKifuPrecedents).not.toHaveBeenCalled();
+    },
+  );
+
+  it("round-trips one positional query and includes only public indexing progress", async () => {
+    sfenMock.getNormalizedSfenAndHash.mockReturnValue({ sfen: "normalized sfen", hash: 0n });
+    kifuIndexSyncMock.getSyncStatus.mockReturnValueOnce({
+      isIndexing: true,
+      total: 50000,
+      indexed: 20,
+    });
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const headers = new Headers(init?.headers);
+      headers.set("Host", host);
+      return app.request(input, { ...init, headers });
+    });
+    const response = await webAPI.getServerKifuPrecedents("position startpos");
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(sfenMock.getNormalizedSfenAndHash).toHaveBeenCalledWith("position startpos");
+    expect(kifuIndexMock.getKifuPrecedents).toHaveBeenCalledWith({
+      sfen: "normalized sfen",
+      sfenHash: 0n,
+    });
+    expect(response.indexing).toEqual({ total: 50000, indexed: 20 });
+    expect(response).not.toHaveProperty("players");
+    expect(response).not.toHaveProperty("strategies");
+    expect(kifuIndexMock.getKifuSearchStatistics).not.toHaveBeenCalled();
   });
 
   it("should pass player1, player2, and isStrictTurn to the database search", async () => {
@@ -323,8 +365,9 @@ describe("Kifu search API", () => {
     },
   );
 
-  it("shares one rate budget across list, count, statistics, export, and batch preparation", async () => {
-    const routes = ["/search", "/search/count", "/search/statistics"];
+  it("shares one rate budget across search, precedents, export, and batch preparation", async () => {
+    sfenMock.getNormalizedSfenAndHash.mockReturnValue({ sfen: "normalized sfen", hash: 123n });
+    const routes = ["/search", "/search/count", "/search/statistics", "/precedents?sfen=startpos"];
     for (let index = 0; index < KIFU_SEARCH_RATE_LIMIT; index++) {
       expect(
         (await requestApp(app, "GET", `/api/kifu${routes[index % routes.length]}`, { host }))

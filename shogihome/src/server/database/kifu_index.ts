@@ -6,8 +6,11 @@ import type { KifuSearchQuery } from "@/common/file/sfen_export";
 import type { KifuOutcome } from "@/common/kifu/outcome";
 import { readKifuSearchQuery, validateKifuSearchPagination } from "@/common/file/kifu_search";
 import {
+  KIFU_PRECEDENT_LIMIT,
   KIFU_STATISTICS_PLAYER_LIMIT,
+  type KifuPrecedents,
   type KifuSearchStatistics,
+  type KifuStatisticsOutcomes,
 } from "@/common/file/kifu_statistics";
 import {
   UNCLASSIFIED_STRATEGY,
@@ -585,15 +588,54 @@ export function getKifuSearchCount(params: KifuSearchParams): number {
   }
 }
 
+const OUTCOME_COUNTS = `COUNT(*) FILTER (WHERE outcome = 'blackWin') AS blackWin,
+          COUNT(*) FILTER (WHERE outcome = 'whiteWin') AS whiteWin,
+          COUNT(*) FILTER (WHERE outcome = 'draw') AS draw,
+          COUNT(*) FILTER (WHERE outcome = 'none') AS none,
+          COUNT(*) FILTER (WHERE outcome IS NULL) AS unindexed`;
+const NEXT_MOVE_COUNTS = `(SELECT json_group_array(json_object('move', move, 'count', count)
+          ORDER BY count DESC, move IS NULL, move ASC)
+          FROM (SELECT next_move AS move, COUNT(*) AS count FROM matched GROUP BY next_move)) AS nextMoves`;
+
+export function getKifuPrecedents(params: { sfen: string; sfenHash: bigint }): KifuPrecedents {
+  if (!db) throw new Error("Kifu index is unavailable");
+  const search = buildKifuSearchSql(params);
+  // Share a snapshot and fetch display metadata only for the limited list.
+  const { total, nextMoves, results, ...outcomes } = db
+    .prepare(
+      `WITH matched AS MATERIALIZED (
+        SELECT f.id, f.start_date, f.indexed_at, f.outcome, kp.next_move, kp.ply
+        ${search.from}${search.where} AND kp.is_variation = 0
+      ),
+      recent AS (
+        SELECT * FROM matched f${KIFU_SEARCH_ORDER} LIMIT ?
+      )
+      SELECT COUNT(*) AS total, ${OUTCOME_COUNTS}, ${NEXT_MOVE_COUNTS},
+        (SELECT json_group_array(json_object(
+          'id', f.id, 'file_path', f.file_path, 'black_name', f.black_name, 'white_name', f.white_name,
+          'start_date', f.start_date, 'event', f.event, 'outcome', f.outcome,
+          'next_move', r.next_move, 'matched_ply', r.ply
+        )${KIFU_SEARCH_ORDER}) FROM recent r JOIN kifu_files f ON f.id = r.id) AS results
+      FROM matched`,
+    )
+    .get(...search.args, KIFU_PRECEDENT_LIMIT) as KifuStatisticsOutcomes & {
+    total: number;
+    nextMoves: string;
+    results: string;
+  };
+  return {
+    sfen: params.sfen,
+    total,
+    outcomes,
+    nextMoves: JSON.parse(nextMoves),
+    results: JSON.parse(results),
+  };
+}
+
 export function getKifuSearchStatistics(params: KifuSearchParams): KifuSearchStatistics {
   if (!db) throw new Error("Kifu index is unavailable");
   const search = buildKifuSearchSql(params);
-  const nextMoveCounts = search.isPositionSearch
-    ? `,
-        (SELECT json_group_array(json_object('move', move, 'count', count)
-          ORDER BY count DESC, move IS NULL, move ASC)
-          FROM (SELECT next_move AS move, COUNT(*) AS count FROM matched GROUP BY next_move)) AS nextMoves`
-    : "";
+  const nextMoveCounts = search.isPositionSearch ? `, ${NEXT_MOVE_COUNTS}` : "";
   // A single statement shares a read snapshot. Reuse filtered rows across aggregates,
   // but let SQLite read the unfiltered table directly instead of copying it.
   const materialization = search.where ? "MATERIALIZED" : "NOT MATERIALIZED";
@@ -606,12 +648,7 @@ export function getKifuSearchStatistics(params: KifuSearchParams): KifuSearchSta
         ${search.from}${search.where}
       ),
       strategy_counts AS (
-        SELECT strategy, COUNT(*) AS count,
-          COUNT(*) FILTER (WHERE outcome = 'blackWin') AS blackWin,
-          COUNT(*) FILTER (WHERE outcome = 'whiteWin') AS whiteWin,
-          COUNT(*) FILTER (WHERE outcome = 'draw') AS draw,
-          COUNT(*) FILTER (WHERE outcome = 'none') AS none,
-          COUNT(*) FILTER (WHERE outcome IS NULL) AS unindexed
+        SELECT strategy, COUNT(*) AS count, ${OUTCOME_COUNTS}
         FROM matched GROUP BY strategy
       ),
       appearances AS (

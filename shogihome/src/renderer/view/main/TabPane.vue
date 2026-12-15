@@ -42,6 +42,11 @@
           class="full tab-content"
           :size="contentSize"
         />
+        <Precedents
+          v-else-if="activeTab === Tab.PRECEDENTS"
+          class="full tab-content"
+          :size="contentSize"
+        />
         <EvaluationChart
           v-else-if="activeTab === Tab.CHART"
           class="full tab-content"
@@ -74,6 +79,7 @@ import { PropType, computed } from "vue";
 import RecordComment from "@/renderer/view/tab/RecordComment.vue";
 import EngineAnalytics from "@/renderer/view/tab/EngineAnalytics.vue";
 import AnalysisDB from "@/renderer/view/tab/AnalysisDB.vue";
+import Precedents from "@/renderer/view/tab/Precedents.vue";
 import EvaluationChart from "@/renderer/view/tab/EvaluationChart.vue";
 import RecordInfo from "@/renderer/view/tab/RecordInfo.vue";
 import PuzzlePane from "@/renderer/view/tab/PuzzlePane.vue";
@@ -151,6 +157,10 @@ const tabs = {
   [Tab.ANALYSIS_DB]: {
     title: t.analysisDB,
     icon: IconType.HISTORY,
+  },
+  [Tab.PRECEDENTS]: {
+    title: t.precedents,
+    icon: IconType.PRECEDENTS,
   },
   [Tab.CHART]: {
     title: t.evaluation,

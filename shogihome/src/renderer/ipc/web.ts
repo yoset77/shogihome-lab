@@ -23,7 +23,9 @@ import {
   KifuListEntry,
 } from "@/common/file/record";
 import {
+  decodeKifuPrecedents,
   decodeKifuSearchStatistics,
+  type KifuPrecedents,
   type KifuSearchStatistics,
 } from "@/common/file/kifu_statistics";
 import {
@@ -677,6 +679,12 @@ export const webAPI: Bridge = {
     const statistics = decodeKifuSearchStatistics(await parseJsonResponse<unknown>(response));
     if (!statistics) throw new Error(t.kifuStatisticsFailed);
     return statistics;
+  },
+  async getServerKifuPrecedents(sfen: string): Promise<KifuPrecedents> {
+    const response = await apiClient.api.kifu.precedents.$get({ query: { sfen } });
+    const precedents = decodeKifuPrecedents(await parseJsonResponse<unknown>(response));
+    if (!precedents) throw new Error(t.precedentsSearchFailed);
+    return precedents;
   },
   async startServerKifuSfenExport(params: SfenExportRequest): Promise<SfenExportJobStatus> {
     return await parseJsonResponse(await apiClient.api.kifu.export.sfen.$post({ json: params }));

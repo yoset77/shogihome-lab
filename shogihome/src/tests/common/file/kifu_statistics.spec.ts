@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { decodeKifuSearchStatistics } from "@/common/file/kifu_statistics";
+import { decodeKifuPrecedents, decodeKifuSearchStatistics } from "@/common/file/kifu_statistics";
 
 const valid = {
   total: 1,
@@ -23,6 +23,50 @@ const validNextMoves = {
 };
 
 const outcomes = { blackWin: 0, whiteWin: 0, draw: 0, none: 0, unindexed: 1 };
+
+describe("decodeKifuPrecedents", () => {
+  const game = {
+    id: 1,
+    file_path: "game.kif",
+    black_name: null,
+    white_name: null,
+    start_date: null,
+    event: null,
+    outcome: null,
+    next_move: null,
+    matched_ply: 0,
+  };
+  const response = {
+    sfen: "position",
+    total: 1,
+    outcomes,
+    nextMoves: [{ move: null, count: 1 }],
+    results: [game],
+  };
+
+  it("requires valid preview targets, bounded rows and consistent totals", () => {
+    expect(decodeKifuPrecedents(response)).toEqual(response);
+    for (const invalid of [
+      { sfen: "" },
+      { results: [] },
+      { results: [{ ...game, matched_ply: -1 }] },
+      { results: [{ ...game, outcome: "unknown" }] },
+      { results: [{ ...game, next_move: 1 }] },
+      { results: [{ ...game, next_move: undefined }] },
+      { outcomes: { ...outcomes, none: 1 } },
+      { nextMoves: [] },
+      { indexing: { total: 10, indexed: -1 } },
+      {
+        total: 101,
+        outcomes: { ...outcomes, unindexed: 101 },
+        nextMoves: [{ move: null, count: 101 }],
+        results: Array.from({ length: 101 }, (_, id) => ({ ...game, id })),
+      },
+    ]) {
+      expect(decodeKifuPrecedents({ ...response, ...invalid })).toBeNull();
+    }
+  });
+});
 
 describe("decodeKifuSearchStatistics", () => {
   it("accepts consistent aggregates and empty results", () => {

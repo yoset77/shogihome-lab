@@ -86,6 +86,7 @@ export enum Tab {
   MONITOR = "monitor",
   INVISIBLE = "invisible", // Deprecated
   ANALYSIS_DB = "analysisDB",
+  PRECEDENTS = "precedents",
 }
 
 export enum AnalysisDBSearchMode {

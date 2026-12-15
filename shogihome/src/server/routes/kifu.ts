@@ -370,6 +370,21 @@ export const kifuRoutes = new Hono<AppEnv>()
     return c.json(kifuIndexDB.getKifuSearchStatistics(normalizeKifuSearchQuery(query)));
   })
 
+  .get(
+    "/precedents",
+    kifuSearchRateLimiter,
+    validator("query", (value) => ({ sfen: value.sfen })),
+    (c) => {
+      if (!KIFU_DIR) return sendError(c, 404, "KIFU_DIR is not configured");
+      const { sfen, sfenHash } = normalizeKifuSearchQuery(c.req.valid("query"));
+      if (!sfen || sfenHash === undefined) throw new HttpError(400, t.serverInvalidKifuSearch);
+      const precedents = kifuIndexDB.getKifuPrecedents({ sfen, sfenHash });
+      const { isIndexing, total, indexed } = kifuIndexSync.getSyncStatus();
+      if (isIndexing) precedents.indexing = { total, indexed };
+      return c.json(precedents);
+    },
+  )
+
   .post(
     "/export/sfen",
     kifuSearchRateLimiter,

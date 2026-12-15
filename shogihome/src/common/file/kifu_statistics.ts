@@ -2,6 +2,7 @@ import { searchableStrategies, type SearchableStrategy } from "@/common/kifu/str
 import { kifuOutcomes, type KifuOutcome } from "@/common/kifu/outcome";
 
 export const KIFU_STATISTICS_PLAYER_LIMIT = 50;
+export const KIFU_PRECEDENT_LIMIT = 100;
 
 export type KifuStatisticsStrategy = SearchableStrategy | "raw-only" | "unclassified";
 
@@ -14,6 +15,27 @@ export interface KifuStatisticsNextMove {
 
 export type KifuStatisticsOutcomes = Record<KifuOutcome | "unindexed", number>;
 const outcomeFields = [...kifuOutcomes, "unindexed"] as const;
+
+export interface KifuPrecedent {
+  id: number;
+  file_path: string;
+  black_name: string | null;
+  white_name: string | null;
+  start_date: string | null;
+  event: string | null;
+  outcome: KifuOutcome | null;
+  next_move: string | null;
+  matched_ply: number;
+}
+
+export interface KifuPrecedents {
+  sfen: string;
+  total: number;
+  outcomes: KifuStatisticsOutcomes;
+  nextMoves: KifuStatisticsNextMove[];
+  results: KifuPrecedent[];
+  indexing?: { total: number; indexed: number };
+}
 
 export interface KifuSearchStatistics {
   total: number;
@@ -29,18 +51,60 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
 const isCount = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
-const isOutcomeCounts = (value: unknown): value is KifuStatisticsOutcomes =>
-  isObject(value) && outcomeFields.every((field) => isCount(value[field]));
+const isOutcomeCounts = (value: unknown, total: number): value is KifuStatisticsOutcomes =>
+  isObject(value) &&
+  outcomeFields.every((field) => isCount(value[field])) &&
+  outcomeFields.reduce((sum, field) => sum + (value[field] as number), 0) === total;
 const isNextMove = (value: unknown): value is KifuStatisticsNextMove =>
   isObject(value) &&
   (typeof value.move === "string" || value.move === null) &&
   isCount(value.count);
+const isNextMoveCounts = (value: unknown, total: number): value is KifuStatisticsNextMove[] =>
+  Array.isArray(value) &&
+  value.every(isNextMove) &&
+  new Set(value.map((row) => row.move)).size === value.length &&
+  value.reduce((sum, row) => sum + row.count, 0) === total;
 const isPlayerCounts = (value: unknown): value is KifuSearchStatistics["otherPlayers"] =>
   isObject(value) &&
   isCount(value.black) &&
   isCount(value.white) &&
   isCount(value.total) &&
   value.total === value.black + value.white;
+
+function isPrecedent(value: unknown): value is KifuPrecedent {
+  return (
+    isObject(value) &&
+    isCount(value.id) &&
+    typeof value.file_path === "string" &&
+    value.file_path.length > 0 &&
+    [value.black_name, value.white_name, value.start_date, value.event, value.next_move].every(
+      (text) => text === null || typeof text === "string",
+    ) &&
+    (value.outcome === null || kifuOutcomes.some((outcome) => outcome === value.outcome)) &&
+    isCount(value.matched_ply)
+  );
+}
+
+export function decodeKifuPrecedents(value: unknown): KifuPrecedents | null {
+  if (
+    !isObject(value) ||
+    typeof value.sfen !== "string" ||
+    !value.sfen ||
+    !isCount(value.total) ||
+    !isOutcomeCounts(value.outcomes, value.total) ||
+    !isNextMoveCounts(value.nextMoves, value.total) ||
+    !Array.isArray(value.results) ||
+    value.results.length !== Math.min(value.total, KIFU_PRECEDENT_LIMIT) ||
+    !value.results.every(isPrecedent) ||
+    new Set(value.results.map((row) => row.id)).size !== value.results.length ||
+    (value.indexing !== undefined &&
+      (!isObject(value.indexing) ||
+        !isCount(value.indexing.total) ||
+        !isCount(value.indexing.indexed)))
+  )
+    return null;
+  return value as unknown as KifuPrecedents;
+}
 
 export function decodeKifuSearchStatistics(value: unknown): KifuSearchStatistics | null {
   if (
@@ -69,23 +133,8 @@ export function decodeKifuSearchStatistics(value: unknown): KifuSearchStatistics
     )
   )
     return null;
-  if (value.nextMoves !== undefined) {
-    const nextMoves = value.nextMoves;
-    if (
-      !Array.isArray(nextMoves) ||
-      !nextMoves.every(isNextMove) ||
-      new Set(nextMoves.map((row: KifuStatisticsNextMove) => row.move)).size !== nextMoves.length
-    )
-      return null;
-  }
-  if (value.outcomes !== undefined) {
-    const outcomes = value.outcomes;
-    if (
-      !isOutcomeCounts(outcomes) ||
-      outcomeFields.reduce((sum, field) => sum + outcomes[field], 0) !== value.total
-    )
-      return null;
-  }
+  if (value.nextMoves !== undefined && !isNextMoveCounts(value.nextMoves, value.total)) return null;
+  if (value.outcomes !== undefined && !isOutcomeCounts(value.outcomes, value.total)) return null;
   const statistics = value as unknown as KifuSearchStatistics;
   const playerTotals = statistics.players.reduce(
     (sum, row) => ({
@@ -99,9 +148,7 @@ export function decodeKifuSearchStatistics(value: unknown): KifuSearchStatistics
     statistics.strategies.reduce((sum, row) => sum + row.count, 0) !== statistics.total ||
     playerTotals.black !== statistics.total ||
     playerTotals.white !== statistics.total ||
-    playerTotals.total !== statistics.total * 2 ||
-    (statistics.nextMoves !== undefined &&
-      statistics.nextMoves.reduce((sum, row) => sum + row.count, 0) !== statistics.total)
+    playerTotals.total !== statistics.total * 2
   )
     return null;
   return statistics;

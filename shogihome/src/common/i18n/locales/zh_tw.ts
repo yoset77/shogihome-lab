@@ -792,6 +792,12 @@ export const zh_tw: Texts = {
   kifuNoContinuation: "無後續指手",
   kifuNextMoveUnavailable: "尚未建立索引",
   kifuVariation: "變化",
+  precedents: "前例",
+  noPrecedents: "沒有前例。",
+  nPrecedentGames: (n: number) => `${n}局`,
+  precedentsSearchFailed: "前例搜尋失敗。",
+  precedentsPaused: "目前的操作結束後將恢復搜尋前例。",
+  precedentsRetrying: "已達搜尋次數上限，稍後將自動重試。",
   keyword: "關鍵字",
   nKifuFound(n: number) {
     return `找到 ${n} 份棋譜。`;

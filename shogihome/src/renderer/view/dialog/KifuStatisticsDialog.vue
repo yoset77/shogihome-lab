@@ -98,7 +98,7 @@
                     v-for="row in nextMoves"
                     :key="row.move === null ? 'unavailable' : `move:${row.move}`"
                   >
-                    <td>{{ nextMoveName(row.move) }}</td>
+                    <td>{{ getKifuNextMoveName(row.move) }}</td>
                     <td>{{ row.count }}</td>
                     <td>{{ row.percentage }}%</td>
                   </tr>
@@ -153,7 +153,7 @@
 
 <script setup lang="ts">
 import { onMounted, onUnmounted } from "vue";
-import { getKifuOutcomeName, t } from "@/common/i18n";
+import { getKifuNextMoveName, getKifuOutcomeName, t } from "@/common/i18n";
 import { KIFU_STATISTICS_PLAYER_LIMIT } from "@/common/file/kifu_statistics";
 import type { KifuSearchQuery } from "@/common/file/sfen_export";
 import { getStrategyName } from "@/common/kifu/strategy";
@@ -181,11 +181,6 @@ function strategyName(strategy: string): string {
   if (strategy === "raw-only") return t.kifuStatisticsRawStrategy;
   if (strategy === "unclassified") return t.unclassified;
   return getStrategyName(strategy);
-}
-
-function nextMoveName(move: string | null): string {
-  if (move === null) return t.kifuNextMoveUnavailable;
-  return move || t.kifuNoContinuation;
 }
 
 onMounted(reload);
