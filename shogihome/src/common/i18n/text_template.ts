@@ -272,8 +272,7 @@ export type Texts = {
   dataIntegrationCompleted: string;
   confirmDeleteEngineData: string;
   confirmCleanupData: string;
-  noDataInAnalysisDB: string;
-  noSavedAnalysisResults: string;
+  noAnalysisResults: string;
   mateShort: string;
   displayPVShort: string;
   evaluation: string;

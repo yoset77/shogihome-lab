@@ -278,8 +278,7 @@ export const en: Texts = {
   confirmDeleteEngineData: "Are you sure you want to delete all analysis results for this engine?",
   confirmCleanupData:
     "Are you sure you want to delete all analysis results with depth less than specified?",
-  noDataInAnalysisDB: "No data available in DB for this position.",
-  noSavedAnalysisResults: "No analysis results are saved in the DB.",
+  noAnalysisResults: "No analysis results found.",
   mateShort: "M",
   displayPVShort: "Play",
   evaluation: "Evaluation",
