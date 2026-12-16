@@ -15,6 +15,7 @@ import {
   getMigrationSummary,
 } from "@/server/database/sqlite";
 import { engineConfigCache } from "@/server/engine/list";
+import { sortAnalysisResultsForDisplay } from "@/server/analysis/engine_order";
 import { KIFU_DIR } from "@/server/config";
 import { sendError } from "@/server/errors";
 import { createBodyLimit, DEFAULT_JSON_BODY_LIMIT, type AppEnv } from "@/server/hono";
@@ -43,7 +44,8 @@ export const analysisRoutes = new Hono<AppEnv>()
         return c.json([]);
       }
 
-      return c.json(getAnalysisResults(parsed.hash, parsed.sfen));
+      const results = getAnalysisResults(parsed.hash, parsed.sfen);
+      return c.json(await sortAnalysisResultsForDisplay(results));
     },
   )
 

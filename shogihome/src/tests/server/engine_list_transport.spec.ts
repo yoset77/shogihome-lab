@@ -133,3 +133,32 @@ it.each(["error", "timeout"])(
     expect(ws.send).toHaveBeenCalledOnce();
   },
 );
+
+it("captures launcher order, revision and fetch time when the list arrives", async () => {
+  const ws = browser();
+  expect(list.getEngineConfigCacheSnapshot()).toEqual({ configs: [], revision: 0, fetchedAt: 0 });
+  list.getEngineList(asWs(ws));
+  await flush();
+  connections[0].emit(
+    "data",
+    Buffer.from(
+      JSON.stringify({
+        engines: [
+          { id: "second", name: "Second", type: "both" },
+          { id: "first", name: "First", type: "both" },
+        ],
+      }) + "\n",
+    ),
+  );
+  vi.advanceTimersByTime(100);
+  const fetchedAt = Date.now();
+  connections[0].emit("end");
+  await flush();
+
+  vi.advanceTimersByTime(1000);
+  const snapshot = list.getEngineConfigCacheSnapshot();
+  expect(snapshot.revision).toBe(1);
+  expect(snapshot.fetchedAt).toBe(fetchedAt);
+  expect(snapshot.configs.map((config) => config.id)).toEqual(["second", "first"]);
+  expect(snapshot.configs.map((config) => config.name)).toEqual(["Second", "First"]);
+});

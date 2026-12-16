@@ -28,6 +28,7 @@ Server data rootは [`src/node/proc/path.ts`](../../shogihome/src/node/proc/path
 - 局面、engine、解析結果にまたがる更新はtransactionで適用します。
 - Position hashは検索indexであり、identityの唯一の根拠ではありません。正規化SFENも比較します。
 - 競合する解析結果の優先規則はDB implementationとテストを正本とします。
+- 検索結果の表示順はランチャーのエンジン設定順を優先し、未登録エンジンは表示名の自然順で後置します。並び順の解決と揮発性キャッシュは [`analysis/engine_order.ts`](../../shogihome/src/server/analysis/engine_order.ts) が所有し、設定取得の遅延や失敗で検索自体を失敗させません。
 - Analysis DBはkifu indexとは独立しており、一方を他方から再構築しません。
 - 検索・管理APIでは、DBの初期化や処理の失敗を、正常な空結果や操作成功と区別します。
 

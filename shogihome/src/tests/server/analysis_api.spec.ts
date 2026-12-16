@@ -3,6 +3,9 @@ import { requestApp } from "./honoRequest";
 import fs from "node:fs";
 import path from "node:path";
 import { KIFU_DIR } from "@/server/config";
+import { resetAnalysisEngineOrderForTest } from "@/server/analysis/engine_order";
+import type { DBAnalysisResult } from "@/server/database/sqlite";
+import type * as EngineList from "@/server/engine/list";
 import { t } from "@/common/i18n";
 
 const SERVER_PORT = vi.hoisted(() => {
@@ -38,6 +41,20 @@ const sqliteMock = vi.hoisted(() => ({
 
 vi.mock("@/server/database/sqlite.js", () => sqliteMock);
 
+const engineListMock = vi.hoisted(() => ({
+  fetchEngineConfigs: vi.fn<typeof EngineList.fetchEngineConfigs>(),
+  getEngineConfigCacheSnapshot: vi.fn<typeof EngineList.getEngineConfigCacheSnapshot>(),
+}));
+
+vi.mock("@/server/engine/list", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/server/engine/list")>();
+  return {
+    ...actual,
+    fetchEngineConfigs: engineListMock.fetchEngineConfigs,
+    getEngineConfigCacheSnapshot: engineListMock.getEngineConfigCacheSnapshot,
+  };
+});
+
 import { app } from "@/server/main";
 
 const host = `localhost:${SERVER_PORT}`;
@@ -49,6 +66,13 @@ describe("Analysis DB API error handling", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    resetAnalysisEngineOrderForTest();
+    engineListMock.fetchEngineConfigs.mockRejectedValue(new Error("wrapper unavailable"));
+    engineListMock.getEngineConfigCacheSnapshot.mockReturnValue({
+      configs: [],
+      revision: 0,
+      fetchedAt: 0,
+    });
     sqliteMock.getAnalysisResults.mockReturnValue([]);
     sqliteMock.getAnalysisDBStats.mockReturnValue([]);
     sqliteMock.deleteAnalysisResultsByEngine.mockImplementation(() => undefined);
@@ -66,6 +90,59 @@ describe("Analysis DB API error handling", () => {
     const failed = await requestApp(app, "GET", "/api/analysis?sfen=startpos", { host });
     expect(failed.status).toBe(500);
     expect(failed.textBody).toBe(t.serverInternalError);
+  });
+
+  it("returns search results in launcher engine order without exposing engine keys", async () => {
+    engineListMock.getEngineConfigCacheSnapshot.mockReturnValue({
+      configs: [
+        { id: "engine-b", name: "Engine B" },
+        { id: "engine-a", name: "Engine A" },
+      ],
+      revision: 1,
+      fetchedAt: Date.now(),
+    });
+    const result = (
+      engineId: number,
+      engineKey: string,
+      engineName: string,
+      multipv: number,
+      depth: number,
+    ): DBAnalysisResult => ({
+      engine_id: engineId,
+      engine_key: engineKey,
+      engine_name: engineName,
+      multipv,
+      depth,
+      seldepth: null,
+      nodes: null,
+      score_cp: 0,
+      score_mate: null,
+      score_bound: "exact",
+      pv: "7g7f",
+      updated_at: 0,
+    });
+    sqliteMock.getAnalysisResults.mockReturnValue([
+      result(1, "engine-a", "Engine A", 2, 10),
+      result(2, "engine-b", "Engine B", 1, 20),
+      result(1, "engine-a", "Engine A", 1, 15),
+    ]);
+
+    const response = await requestApp(app, "GET", "/api/analysis?sfen=startpos", { host });
+
+    expect(response.status).toBe(200);
+    const publicResult = (entry: DBAnalysisResult) => {
+      const copy: Partial<DBAnalysisResult> = { ...entry };
+      delete copy.engine_key;
+      return copy;
+    };
+    expect(response.body).toEqual(
+      [
+        result(2, "engine-b", "Engine B", 1, 20),
+        result(1, "engine-a", "Engine A", 1, 15),
+        result(1, "engine-a", "Engine A", 2, 10),
+      ].map(publicResult),
+    );
+    expect(response.body.every((entry) => !("engine_key" in entry))).toBe(true);
   });
 
   it("reports an unavailable database through search and migration execution", async () => {

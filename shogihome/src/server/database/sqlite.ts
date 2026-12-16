@@ -247,6 +247,7 @@ function getScoreBound(info: USIInfoCommand): ScoreBound | null {
 
 export interface DBAnalysisResult {
   engine_id: number;
+  engine_key: string;
   engine_name: string;
   multipv: number;
   depth: number;
@@ -263,6 +264,7 @@ export function getAnalysisResults(sfenHash: bigint, sfen: string): DBAnalysisRe
   const stmt = requireDatabase().prepare(`
     SELECT
       e.id as engine_id,
+      e.engine_key as engine_key,
       e.name as engine_name,
       r.multipv,
       r.depth,
@@ -277,13 +279,6 @@ export function getAnalysisResults(sfenHash: bigint, sfen: string): DBAnalysisRe
     JOIN engines e ON r.engine_id = e.id
     JOIN positions p ON r.position_id = p.id
     WHERE p.sfen_hash = ? AND p.sfen = ?
-    ORDER BY
-      r.multipv ASC,
-      r.depth DESC,
-      (r.score_mate IS NOT NULL) DESC,
-      ABS(r.score_mate) ASC,
-      r.score_cp DESC,
-      r.updated_at DESC
   `);
 
   return stmt.all(sfenHash, sfen) as unknown as DBAnalysisResult[];

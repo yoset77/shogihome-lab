@@ -157,7 +157,9 @@ describe("server/database/sqlite", () => {
     saveAnalysisResults(67890n, "bounded sfen", "test-engine", "Test Engine", infos);
 
     const results = getAnalysisResults(67890n, "bounded sfen");
-    expect(results.map((result) => result.score_bound)).toEqual(["lower", "upper"]);
+    expect(results).toHaveLength(2);
+    expect(results.find((result) => result.multipv === 1)?.score_bound).toBe("lower");
+    expect(results.find((result) => result.multipv === 2)?.score_bound).toBe("upper");
   });
 
   it("should prefer an exact result at the same depth", () => {
