@@ -17,6 +17,21 @@ import {
 } from "@/common/engine/relay_protocol";
 
 export const engineConfigCache = new Map<string, EngineConfig>();
+let engineConfigCacheRevision = 0;
+let engineConfigCacheFetchedAt = 0;
+
+/** Ordered snapshot of the launcher registry (Map insertion order is the user's order). */
+export function getEngineConfigCacheSnapshot(): {
+  configs: EngineConfig[];
+  revision: number;
+  fetchedAt: number;
+} {
+  return {
+    configs: [...engineConfigCache.values()],
+    revision: engineConfigCacheRevision,
+    fetchedAt: engineConfigCacheFetchedAt,
+  };
+}
 
 const isStringArray = (value: unknown): value is string[] => {
   return Array.isArray(value) && value.every((item) => typeof item === "string");
@@ -162,6 +177,8 @@ const requestEngineConfigs = (): Promise<EngineConfig[]> =>
         if (!payload) throw new Error("Invalid engine list");
         engineConfigCache.clear();
         for (const config of payload.configs) engineConfigCache.set(config.id, config);
+        engineConfigCacheRevision += 1;
+        engineConfigCacheFetchedAt = Date.now();
         resourceRegistry.update(payload.resourceSettings);
         settled = true;
         clearTimeout(connectionTimeout);
