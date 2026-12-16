@@ -28,8 +28,7 @@ describe("AnalysisDBManagerDialog", () => {
     });
     try {
       await flushPromises();
-      expect(wrapper.get(".no-data").text()).toBe(t.noSavedAnalysisResults);
-      expect(wrapper.text()).not.toContain(t.noDataInAnalysisDB);
+      expect(wrapper.get(".no-data").text()).toBe(t.noAnalysisResults);
     } finally {
       wrapper.unmount();
     }
@@ -43,7 +42,7 @@ describe("AnalysisDBManagerDialog", () => {
     try {
       await flushPromises();
       expect(wrapper.get(".no-data").text()).toBe(t.serverAnalysisDatabaseUnavailable);
-      expect(wrapper.text()).not.toContain(t.noSavedAnalysisResults);
+      expect(wrapper.text()).not.toContain(t.noAnalysisResults);
       expect(error).toHaveBeenCalledOnce();
     } finally {
       wrapper.unmount();

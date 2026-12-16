@@ -97,10 +97,10 @@ describe("AnalysisDB", () => {
     });
 
     expect(wrapper.find('[aria-busy="true"]').exists()).toBe(true);
-    expect(wrapper.text()).not.toContain(t.noDataInAnalysisDB);
+    expect(wrapper.text()).not.toContain(t.noAnalysisResults);
     await vi.advanceTimersByTimeAsync(299);
     expect(wrapper.find('[aria-busy="true"]').exists()).toBe(true);
-    expect(wrapper.text()).not.toContain(t.noDataInAnalysisDB);
+    expect(wrapper.text()).not.toContain(t.noAnalysisResults);
 
     wrapper.unmount();
   });

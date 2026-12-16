@@ -276,8 +276,7 @@ export const vi: Texts = {
   confirmDeleteEngineData: "Are you sure you want to delete all analysis results for this engine?",
   confirmCleanupData:
     "Are you sure you want to delete all analysis results with depth less than specified?",
-  noDataInAnalysisDB: "Không có dữ liệu trong DB cho vị trí này.",
-  noSavedAnalysisResults: "Không có kết quả phân tích nào được lưu trong DB.",
+  noAnalysisResults: "Không có kết quả phân tích.",
   mateShort: "M",
   displayPVShort: "Đi",
   evaluation: "Đánh giá",

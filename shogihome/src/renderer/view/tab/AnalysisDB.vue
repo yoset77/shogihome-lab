@@ -59,7 +59,7 @@
                 <span>{{ t.search }}</span>
               </button>
             </div>
-            <div v-else>{{ t.noDataInAnalysisDB }}</div>
+            <div v-else>{{ t.noAnalysisResults }}</div>
           </div>
         </div>
       </div>
@@ -111,7 +111,7 @@
                 <span>{{ t.search }}</span>
               </button>
             </div>
-            <div v-else>{{ t.noDataInAnalysisDB }}</div>
+            <div v-else>{{ t.noAnalysisResults }}</div>
           </div>
         </div>
       </div>
@@ -402,7 +402,7 @@ const deleteRecord = (info: FormattedInfo) => {
 }
 .list-area {
   width: 100%;
-  overflow-y: scroll;
+  overflow-y: auto;
   background-color: var(--text-bg-color);
   color: var(--text-color);
   display: flex;
@@ -483,9 +483,6 @@ button.icon-only {
   margin-left: 2px;
   margin-bottom: 1px;
 }
-button.icon-only:hover {
-  background-color: var(--button-bg-color-hover);
-}
 .no-data {
   box-sizing: border-box;
   width: 100%;
@@ -495,7 +492,7 @@ button.icon-only:hover {
   justify-content: center;
   align-items: center;
   padding: 1rem;
-  color: var(--text-color-light);
+  font-size: 12px;
 }
 button.large {
   padding: 8px 16px;
@@ -529,6 +526,9 @@ button span {
   text-align: left;
   display: flex;
   flex-direction: column;
+}
+.mobile-list-area .no-data {
+  font-size: 14px;
 }
 .mobile-pv-card {
   border-bottom: 1px solid var(--text-separator-color);

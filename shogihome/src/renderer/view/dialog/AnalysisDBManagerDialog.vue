@@ -9,7 +9,7 @@
           {{ t.serverAnalysisDatabaseUnavailable }}
         </div>
         <div v-else-if="statsStatus === 'loaded' && stats.length === 0" class="no-data">
-          {{ t.noSavedAnalysisResults }}
+          {{ t.noAnalysisResults }}
         </div>
 
         <!-- Desktop Table Layout -->
