@@ -250,6 +250,38 @@ describe("server/kifu_index/engine", () => {
     }
   });
 
+  it("normalizes consecutive same-destination continuations", async () => {
+    const filename = "same-square.kif";
+    fs.writeFileSync(
+      path.join(tempDir, filename),
+      [
+        "手合割：平手",
+        "手数----指手----",
+        "1 ７六歩(77)",
+        "2 ３四歩(33)",
+        "3 ２六歩(27)",
+        "4 ８四歩(83)",
+        "5 ２五歩(26)",
+        "6 ８五歩(84)",
+        "7 ２四歩(25)",
+        "8 同歩(23)",
+        "9 同飛(28)",
+      ].join("\n"),
+    );
+    const result = await parseAndIndexFile(tempDir, filename);
+    if (!result) throw new Error("Failed to parse fixture");
+    upsertKifuFile(result.metadata, result.positions);
+
+    for (const [sfen, ply, next_move] of [
+      ["startpos moves 7g7f 3c3d 2g2f 8c8d 2f2e 8d8e 2e2d", 7, "☖２四歩"],
+      ["startpos moves 7g7f 3c3d 2g2f 8c8d 2f2e 8d8e 2e2d 2c2d", 8, "☗２四飛"],
+    ] as const) {
+      expect(searchKifu(normalizeKifuSearchQuery({ sfen }))).toEqual([
+        expect.objectContaining({ matched_ply: ply, next_move }),
+      ]);
+    }
+  });
+
   it("backfills next moves for unchanged files instead of updating only strategy metadata", async () => {
     const name = "legacy.kif";
     fs.writeFileSync(
