@@ -20,8 +20,9 @@ use std::time::{Duration, Instant};
 
 use crate::error::LauncherError;
 
-/// How long startup waits for all services to become ready.
-pub const READY_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long startup waits for all services to become ready, including
+/// one-off database migrations performed before the server starts listening.
+pub const READY_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Wrapper `.env` keys forwarded to the supervised wrapper process. The
 /// wrapper's `.env` file is wrapper configuration only: anything outside

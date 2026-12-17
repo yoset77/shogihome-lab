@@ -5,6 +5,7 @@ import { Color, Position, Square } from "tsshogi";
 import { t } from "@/common/i18n";
 import { useServerKifuStore } from "@/renderer/store/serverKifu";
 import ServerKifuDialog from "@/renderer/view/dialog/ServerKifuDialog.vue";
+import { useErrorStore } from "@/renderer/store/error";
 import BoardView from "@/renderer/view/primitive/BoardView.vue";
 import ComboBox from "@/renderer/view/primitive/ComboBox.vue";
 import ToggleButton from "@/renderer/view/primitive/ToggleButton.vue";
@@ -340,7 +341,7 @@ describe("ServerKifuDialog search result behavior", () => {
       state.player2.value = "White";
       state.isStrictTurn.value = true;
       state.searchYear.value = "1999";
-      state.searchMonth.value = "1";
+      state.searchMonth.value = "01";
       state.searchStrategy.value = "矢倉";
       state.searchOutcome.value = "whiteWin";
       state.addHistory("Earlier keyword", "Earlier player", "");
@@ -378,11 +379,10 @@ describe("ServerKifuDialog search result behavior", () => {
       expect(searchServerKifu).not.toHaveBeenCalled();
       expect(countServerKifu).not.toHaveBeenCalled();
 
-      // Reopening free-text entry must not bring back the previous date.
-      const [year, month] = selects;
+      // Reopening free-text year entry must not bring back the previous date.
+      const [year] = selects;
       await year.setValue("__FREE_TEXT__");
-      await month.setValue("__FREE_TEXT__");
-      expect([state.searchYear.value, state.searchMonth.value]).toEqual(["", ""]);
+      expect(state.searchYear.value).toBe("");
       wrapper.unmount();
     },
   );
@@ -452,6 +452,44 @@ describe("ServerKifuDialog search result behavior", () => {
       expect.objectContaining({ outcome: undefined }),
     );
     expect(state.lastExecutedSearch.value?.outcome).toBeUndefined();
+    wrapper.unmount();
+  });
+
+  it("runs a search with the selected year and month", async () => {
+    const state = useServerKifuStore();
+    state.activeTab.value = "search";
+    state.searchYear.value = "2024";
+    state.searchMonth.value = "01";
+    const wrapper = mountDialog();
+    await wrapper.get(".execute-search-btn").trigger("click");
+    await flushPromises();
+    expect(searchServerKifu).toHaveBeenCalledWith(
+      expect.objectContaining({ startDate: "2024/01" }),
+    );
+    expect(state.lastExecutedSearch.value?.startDate).toBe("2024/01");
+    wrapper.unmount();
+  });
+
+  it("rejects a month-only or invalid date without searching", async () => {
+    const state = useServerKifuStore();
+    const errorStore = useErrorStore();
+    errorStore.clear();
+    state.activeTab.value = "search";
+    state.searchYear.value = "";
+    state.searchMonth.value = "01";
+    const wrapper = mountDialog();
+    await wrapper.get(".execute-search-btn").trigger("click");
+    await flushPromises();
+    expect(searchServerKifu).not.toHaveBeenCalled();
+    expect(countServerKifu).not.toHaveBeenCalled();
+    expect(errorStore.errors).toEqual([{ message: t.serverInvalidKifuSearch, count: 1 }]);
+
+    state.searchYear.value = "999";
+    state.searchMonth.value = "";
+    await wrapper.get(".execute-search-btn").trigger("click");
+    await flushPromises();
+    expect(searchServerKifu).not.toHaveBeenCalled();
+    expect(errorStore.errors).toEqual([{ message: t.serverInvalidKifuSearch, count: 2 }]);
     wrapper.unmount();
   });
 

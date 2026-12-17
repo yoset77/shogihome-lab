@@ -79,19 +79,12 @@ export function initDatabase(dataDir: string) {
       "CREATE INDEX IF NOT EXISTS idx_kifu_files_metadata ON kifu_files(black_name, white_name, start_date, event);",
     );
 
-    db.exec(
-      "CREATE INDEX IF NOT EXISTS idx_kifu_files_sort ON kifu_files(start_date DESC, indexed_at DESC);",
-    );
-
     db.exec(`
       CREATE TABLE IF NOT EXISTS positions (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        sfen_hash INTEGER NOT NULL,
         sfen TEXT UNIQUE NOT NULL
       )
     `);
-
-    db.exec("CREATE INDEX IF NOT EXISTS idx_positions_hash ON positions(sfen_hash);");
 
     db.exec(`
       CREATE TABLE IF NOT EXISTS kifu_positions (
@@ -107,9 +100,16 @@ export function initDatabase(dataDir: string) {
     `);
 
     migrateKifuIndexSchema();
+    // Scan this ascending index in reverse to satisfy the descending search
+    // order, including the implicit rowid (id) tiebreaker.
+    db.exec(
+      "CREATE INDEX IF NOT EXISTS idx_kifu_files_sort ON kifu_files(start_date, indexed_at);",
+    );
     db.exec("CREATE INDEX IF NOT EXISTS idx_kifu_files_strategy ON kifu_files(strategy);");
 
-    db.exec("CREATE INDEX IF NOT EXISTS idx_kifu_positions_lookup ON kifu_positions(position_id);");
+    db.exec(
+      "CREATE INDEX IF NOT EXISTS idx_kifu_positions_lookup ON kifu_positions(position_id, is_variation, kifu_id, ply, next_move);",
+    );
     db.exec("COMMIT");
 
     insertKifuFileStmt = db.prepare(`
@@ -138,10 +138,8 @@ export function initDatabase(dataDir: string) {
     getKifuFileIdStmt = db.prepare("SELECT id FROM kifu_files WHERE file_path = ?");
     getKifuFileByPathStmt = db.prepare("SELECT * FROM kifu_files WHERE file_path = ?");
     getAllKifuFilePathsStmt = db.prepare("SELECT file_path FROM kifu_files");
-    insertPositionStmt = db.prepare(
-      "INSERT OR IGNORE INTO positions (sfen_hash, sfen) VALUES (?, ?)",
-    );
-    getPositionIdStmt = db.prepare("SELECT id FROM positions WHERE sfen_hash = ? AND sfen = ?");
+    insertPositionStmt = db.prepare("INSERT OR IGNORE INTO positions (sfen) VALUES (?)");
+    getPositionIdStmt = db.prepare("SELECT id FROM positions WHERE sfen = ?");
     insertKifuPositionStmt = db.prepare(`
       INSERT OR IGNORE INTO kifu_positions (kifu_id, position_id, ply, next_move, is_variation)
       VALUES (?, ?, ?, ?, ?)
@@ -224,7 +222,6 @@ export interface KifuFileMetadata {
 }
 
 export interface KifuPositionData {
-  sfen_hash: bigint;
   sfen: string;
   ply: number;
   next_move?: string;
@@ -232,12 +229,11 @@ export interface KifuPositionData {
 }
 
 export interface KifuSearchParams extends KifuSearchQuery {
-  sfenHash?: bigint;
   limit?: number;
   offset?: number;
 }
 
-type KifuSearchValue = string | number | bigint;
+type KifuSearchValue = string | number;
 
 interface KifuSearchSql {
   from: string;
@@ -255,9 +251,9 @@ function getKifuPositionIds(kifuId: number): number[] {
     .filter((positionId) => Number.isSafeInteger(positionId));
 }
 
-const KIFU_INDEX_SCHEMA_VERSION = 3;
+const KIFU_INDEX_SCHEMA_VERSION = 4;
 
-function migrateKifuIndexSchema() {
+function migrateKifuIndexSchema(): void {
   if (!db) return;
   const currentVersion = Number(db.prepare("PRAGMA user_version").get()?.user_version ?? 0);
   if (currentVersion > KIFU_INDEX_SCHEMA_VERSION) {
@@ -303,6 +299,20 @@ function migrateKifuIndexSchema() {
     db.exec("ALTER TABLE kifu_positions ADD COLUMN next_move TEXT");
   if (!positionColumns.has("is_variation")) {
     db.exec("ALTER TABLE kifu_positions ADD COLUMN is_variation INTEGER NOT NULL DEFAULT 0");
+  }
+  if (currentVersion < 4) {
+    // Recreate the sort and position lookup indexes with their optimized
+    // definitions; CREATE INDEX IF NOT EXISTS would keep the old ones.
+    db.exec("DROP INDEX IF EXISTS idx_kifu_files_sort;");
+    db.exec("DROP INDEX IF EXISTS idx_kifu_positions_lookup;");
+    // SFEN itself identifies a position; the hash column and its index were
+    // redundant because every lookup also compared the normalized SFEN.
+    db.exec("DROP INDEX IF EXISTS idx_positions_hash;");
+    const positionTableColumns = db.prepare("PRAGMA table_info(positions)").all() as {
+      name: string;
+    }[];
+    if (positionTableColumns.some((column) => column.name === "sfen_hash"))
+      db.exec("ALTER TABLE positions DROP COLUMN sfen_hash;");
   }
   db.exec(`PRAGMA user_version = ${KIFU_INDEX_SCHEMA_VERSION}`);
 }
@@ -368,8 +378,11 @@ export function upsertKifuFile(
     }
 
     for (const pos of positions) {
-      insertPositionStmt?.run(pos.sfen_hash, pos.sfen);
-      const posRow = getPositionIdStmt?.get(pos.sfen_hash, pos.sfen) as { id: number } | undefined;
+      const result = insertPositionStmt?.run(pos.sfen);
+      const posRow =
+        result?.changes === 1
+          ? { id: Number(result.lastInsertRowid) }
+          : (getPositionIdStmt?.get(pos.sfen) as { id: number } | undefined);
       if (posRow) {
         insertKifuPositionStmt?.run(
           kifuId,
@@ -464,7 +477,7 @@ export function getAllKifuFilePaths(): string[] {
 
 function buildKifuSearchSql(params: KifuSearchParams): KifuSearchSql {
   readKifuSearchQuery(params);
-  const isPositionSearch = params.sfenHash !== undefined && params.sfen !== undefined;
+  const isPositionSearch = params.sfen !== undefined;
   let from = " FROM kifu_files f";
   const conditions: string[] = [];
   const args: KifuSearchValue[] = [];
@@ -472,8 +485,8 @@ function buildKifuSearchSql(params: KifuSearchParams): KifuSearchSql {
   if (isPositionSearch) {
     from += ` JOIN kifu_positions kp ON f.id = kp.kifu_id
               JOIN positions p ON kp.position_id = p.id`;
-    conditions.push("p.sfen_hash = ? AND p.sfen = ?");
-    args.push(params.sfenHash as bigint, params.sfen as string);
+    conditions.push("p.sfen = ?");
+    args.push(params.sfen as string);
   }
 
   if (params.keyword) {
@@ -520,8 +533,14 @@ function buildKifuSearchSql(params: KifuSearchParams): KifuSearchSql {
   }
 
   if (params.startDate) {
-    conditions.push("f.start_date LIKE ?");
-    args.push(`${params.startDate}%`);
+    // Stored dates use YYYY, YYYY/MM, or YYYY/MM/DD. Incrementing the last
+    // digit yields the exclusive lexicographic prefix bound (for example,
+    // 2024/12 -> 2024/13), which also excludes longer values such as 2025.
+    const upperBound =
+      params.startDate.slice(0, -1) +
+      String.fromCharCode(params.startDate.charCodeAt(params.startDate.length - 1) + 1);
+    conditions.push("f.start_date >= ? AND f.start_date < ?");
+    args.push(params.startDate, upperBound);
   }
 
   if (params.strategy === UNCLASSIFIED_STRATEGY) {
@@ -597,7 +616,7 @@ const NEXT_MOVE_COUNTS = `(SELECT json_group_array(json_object('move', move, 'co
           ORDER BY count DESC, move IS NULL, move ASC)
           FROM (SELECT next_move AS move, COUNT(*) AS count FROM matched GROUP BY next_move)) AS nextMoves`;
 
-export function getKifuPrecedents(params: { sfen: string; sfenHash: bigint }): KifuPrecedents {
+export function getKifuPrecedents(params: { sfen: string }): KifuPrecedents {
   if (!db) throw new Error("Kifu index is unavailable");
   const search = buildKifuSearchSql(params);
   // Share a snapshot and fetch display metadata only for the limited list.

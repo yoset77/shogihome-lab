@@ -60,7 +60,7 @@ const sqliteMock = vi.hoisted(() => ({
 }));
 
 const sfenMock = vi.hoisted(() => ({
-  getNormalizedSfenAndHash: vi.fn(),
+  getNormalizedSfen: vi.fn(),
 }));
 
 const kifuIndexSyncMock = vi.hoisted(() => ({
@@ -89,7 +89,7 @@ describe("Kifu search API", () => {
   afterEach(() => vi.restoreAllMocks());
 
   it("should return 400 for invalid sfen queries", async () => {
-    sfenMock.getNormalizedSfenAndHash.mockReturnValue(null);
+    sfenMock.getNormalizedSfen.mockReturnValue(null);
 
     const response = await requestApp(
       app,
@@ -103,11 +103,8 @@ describe("Kifu search API", () => {
     expect(kifuIndexMock.searchKifu).not.toHaveBeenCalled();
   });
 
-  it("should pass normalized sfen and hash to the database search", async () => {
-    sfenMock.getNormalizedSfenAndHash.mockReturnValue({
-      sfen: "normalized sfen",
-      hash: 123n,
-    });
+  it("should pass normalized sfen to the database search", async () => {
+    sfenMock.getNormalizedSfen.mockReturnValue("normalized sfen");
 
     const response = await requestApp(
       app,
@@ -119,7 +116,6 @@ describe("Kifu search API", () => {
     expect(response.status).toBe(200);
     expect(kifuIndexMock.searchKifu).toHaveBeenCalledWith({
       sfen: "normalized sfen",
-      sfenHash: 123n,
       keyword: undefined,
       player1: undefined,
       player2: undefined,
@@ -134,7 +130,7 @@ describe("Kifu search API", () => {
   it.each(["", "?sfen=", "?sfen=invalid", "?sfen=a&sfen=b", `?sfen=${"a".repeat(1025)}`])(
     "requires one valid position for precedents: %s",
     async (query) => {
-      sfenMock.getNormalizedSfenAndHash.mockReturnValue(null);
+      sfenMock.getNormalizedSfen.mockReturnValue(null);
       const response = await requestApp(app, "GET", `/api/kifu/precedents${query}`, { host });
       expect(response.status).toBe(400);
       expect(kifuIndexMock.getKifuPrecedents).not.toHaveBeenCalled();
@@ -142,7 +138,7 @@ describe("Kifu search API", () => {
   );
 
   it("round-trips one positional query and includes only public indexing progress", async () => {
-    sfenMock.getNormalizedSfenAndHash.mockReturnValue({ sfen: "normalized sfen", hash: 0n });
+    sfenMock.getNormalizedSfen.mockReturnValue("normalized sfen");
     kifuIndexSyncMock.getSyncStatus.mockReturnValueOnce({
       isIndexing: true,
       total: 50000,
@@ -155,10 +151,9 @@ describe("Kifu search API", () => {
     });
     const response = await webAPI.getServerKifuPrecedents("position startpos");
     expect(fetch).toHaveBeenCalledOnce();
-    expect(sfenMock.getNormalizedSfenAndHash).toHaveBeenCalledWith("position startpos");
+    expect(sfenMock.getNormalizedSfen).toHaveBeenCalledWith("position startpos");
     expect(kifuIndexMock.getKifuPrecedents).toHaveBeenCalledWith({
       sfen: "normalized sfen",
-      sfenHash: 0n,
     });
     expect(response.indexing).toEqual({ total: 50000, indexed: 20 });
     expect(response).not.toHaveProperty("players");
@@ -177,7 +172,6 @@ describe("Kifu search API", () => {
     expect(response.status).toBe(200);
     expect(kifuIndexMock.searchKifu).toHaveBeenCalledWith({
       sfen: undefined,
-      sfenHash: undefined,
       keyword: undefined,
       player1: "Habu",
       player2: "Fujii",
@@ -217,7 +211,7 @@ describe("Kifu search API", () => {
   it.each([undefined, false, true])(
     "round-trips renderer outcome and turn filters through every search API: %s",
     async (isStrictTurn) => {
-      sfenMock.getNormalizedSfenAndHash.mockReturnValue({ sfen: "normalized sfen", hash: 123n });
+      sfenMock.getNormalizedSfen.mockReturnValue("normalized sfen");
       kifuIndexMock.getKifuSearchCount.mockReturnValue(1);
       const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
         const headers = new Headers(init?.headers);
@@ -244,7 +238,6 @@ describe("Kifu search API", () => {
       const normalized = {
         ...params,
         sfen: "normalized sfen",
-        sfenHash: 123n,
         isStrictTurn: isStrictTurn ?? false,
       };
       expect(kifuIndexMock.searchKifu).toHaveBeenCalledWith({
@@ -309,6 +302,11 @@ describe("Kifu search API", () => {
     { player1: "x".repeat(129) },
     { player2: "x".repeat(129) },
     { startDate: "x".repeat(33) },
+    { startDate: "2024/1" },
+    { startDate: "2024/13" },
+    { startDate: "2023/02/29" },
+    { startDate: "2024-01" },
+    { startDate: "202%" },
     { sfen: "x".repeat(1025) },
     { outcome: "unindexed" },
   ];
@@ -366,7 +364,7 @@ describe("Kifu search API", () => {
   );
 
   it("shares one rate budget across search, precedents, export, and batch preparation", async () => {
-    sfenMock.getNormalizedSfenAndHash.mockReturnValue({ sfen: "normalized sfen", hash: 123n });
+    sfenMock.getNormalizedSfen.mockReturnValue("normalized sfen");
     const routes = ["/search", "/search/count", "/search/statistics", "/precedents?sfen=startpos"];
     for (let index = 0; index < KIFU_SEARCH_RATE_LIMIT; index++) {
       expect(
@@ -404,7 +402,7 @@ describe("Kifu search API", () => {
   });
 
   it("uses normalized combined filters for statistics without applying result pagination", async () => {
-    sfenMock.getNormalizedSfenAndHash.mockReturnValue({ sfen: "normalized sfen", hash: 123n });
+    sfenMock.getNormalizedSfen.mockReturnValue("normalized sfen");
     const response = await requestApp(
       app,
       "GET",
@@ -423,7 +421,6 @@ describe("Kifu search API", () => {
     });
     expect(kifuIndexMock.getKifuSearchStatistics).toHaveBeenCalledWith({
       sfen: "normalized sfen",
-      sfenHash: 123n,
       keyword: "Final",
       player1: "A",
       player2: "B",
@@ -434,7 +431,7 @@ describe("Kifu search API", () => {
   });
 
   it("rejects invalid statistics queries before querying the index", async () => {
-    sfenMock.getNormalizedSfenAndHash.mockReturnValue(null);
+    sfenMock.getNormalizedSfen.mockReturnValue(null);
     for (const query of ["sfen=invalid", "strategy=unsupported"]) {
       const response = await requestApp(app, "GET", `/api/kifu/search/statistics?${query}`, {
         host,

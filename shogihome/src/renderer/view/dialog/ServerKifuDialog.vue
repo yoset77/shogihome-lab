@@ -210,7 +210,7 @@ export function getServerKifuBoardControlScale(boardSize: number, isMobile: bool
               <div class="label">{{ t.startDateTime }}</div>
               <ComboBox v-model="searchYear" :options="yearOptions" free-text-label="Year" />
               <div class="separator">/</div>
-              <ComboBox v-model="searchMonth" :options="monthOptions" free-text-label="Month" />
+              <ComboBox v-model="searchMonth" :options="monthOptions" :allow-free-text="false" />
             </div>
             <div class="search-row row align-center">
               <div class="label">{{ t.strategy }}</div>
@@ -396,6 +396,7 @@ import {
   UNCLASSIFIED_STRATEGY,
 } from "@/common/kifu/strategy";
 import type { KifuSearchQuery } from "@/common/file/sfen_export";
+import { normalizeKifuSearchDateInputs } from "@/common/file/kifu_search";
 import SfenExportDialog from "./SfenExportDialog.vue";
 import KifuStatisticsDialog from "./KifuStatisticsDialog.vue";
 
@@ -617,10 +618,10 @@ async function search() {
     }
 
     let startDate: string | undefined;
-    if (searchYear.value && searchMonth.value) {
-      startDate = searchYear.value + "/" + searchMonth.value;
-    } else if (searchYear.value) {
-      startDate = searchYear.value;
+    try {
+      startDate = normalizeKifuSearchDateInputs(searchYear.value, searchMonth.value);
+    } catch {
+      throw new Error(t.serverInvalidKifuSearch);
     }
 
     const params: KifuSearchQuery = {
