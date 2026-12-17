@@ -44,8 +44,8 @@ describe("server/database/migration", () => {
     infos2.set(1, { depth: 20, scoreCP: 200, pv: ["2g2f"] });
 
     // Prepare data for two engines
-    saveAnalysisResults(1n, "sfen 1", "engine-1", "Engine 1", infos1);
-    saveAnalysisResults(2n, "sfen 2", "engine-2", "Engine 2", infos2);
+    saveAnalysisResults("sfen 1", "engine-1", "Engine 1", infos1);
+    saveAnalysisResults("sfen 2", "engine-2", "Engine 2", infos2);
 
     const keyMapping = new Map<string, string>();
     keyMapping.set("engine-1", "group-1");
@@ -74,15 +74,14 @@ describe("server/database/migration", () => {
 
   it("should keep the deepest result when merging engines", () => {
     const sharedSfen = "shared sfen";
-    const sharedHash = 12345n;
 
     const infos1 = new Map<number, USIInfoCommand>();
     infos1.set(1, { depth: 15, scoreCP: 100, pv: ["7g7f"] });
     const infos2 = new Map<number, USIInfoCommand>();
     infos2.set(1, { depth: 25, scoreCP: 500, pv: ["7g7f", "3c3d"] });
 
-    saveAnalysisResults(sharedHash, sharedSfen, "engine-1", "Engine 1", infos1);
-    saveAnalysisResults(sharedHash, sharedSfen, "engine-2", "Engine 2", infos2);
+    saveAnalysisResults(sharedSfen, "engine-1", "Engine 1", infos1);
+    saveAnalysisResults(sharedSfen, "engine-2", "Engine 2", infos2);
 
     const keyMapping = new Map<string, string>();
     keyMapping.set("engine-1", "group-1");
@@ -101,13 +100,12 @@ describe("server/database/migration", () => {
 
   it("should preserve bounds and prefer exact results at equal depth", () => {
     const sharedSfen = "bounded shared sfen";
-    const sharedHash = 12346n;
     const boundedInfos = new Map<number, USIInfoCommand>();
     boundedInfos.set(1, { depth: 20, scoreCP: 100, lowerbound: true, pv: ["7g7f"] });
     const exactInfos = new Map<number, USIInfoCommand>();
     exactInfos.set(1, { depth: 20, scoreCP: 120, pv: ["7g7f", "3c3d"] });
-    saveAnalysisResults(sharedHash, sharedSfen, "engine-1", "Engine 1", boundedInfos);
-    saveAnalysisResults(sharedHash, sharedSfen, "engine-2", "Engine 2", exactInfos);
+    saveAnalysisResults(sharedSfen, "engine-1", "Engine 1", boundedInfos);
+    saveAnalysisResults(sharedSfen, "engine-2", "Engine 2", exactInfos);
 
     executeMigration(
       new Map([
@@ -117,7 +115,7 @@ describe("server/database/migration", () => {
       new Map([["group-1", "Unified Group"]]),
     );
 
-    const result = getAnalysisResults(sharedHash, sharedSfen)[0];
+    const result = getAnalysisResults(sharedSfen)[0];
     expect(result.score_cp).toBe(120);
     expect(result.score_bound).toBe("exact");
   });
@@ -126,7 +124,7 @@ describe("server/database/migration", () => {
     const infos = new Map<number, USIInfoCommand>();
     infos.set(1, { depth: 10, scoreCP: 100, pv: ["7g7f"] });
 
-    saveAnalysisResults(1n, "sfen 1", "engine-1", "Old Name", infos);
+    saveAnalysisResults("sfen 1", "engine-1", "Old Name", infos);
 
     const keyMapping = new Map<string, string>();
     keyMapping.set("engine-1", "group-1");

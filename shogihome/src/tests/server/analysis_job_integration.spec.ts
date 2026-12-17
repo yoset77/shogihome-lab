@@ -142,7 +142,7 @@ describe("HTTP analysis through the real TCP/USI session", () => {
     expect(
       vi
         .mocked(saveAnalysisResults)
-        .mock.calls.every((args) => args[2] === "group" && args[3] === "Group"),
+        .mock.calls.every((args) => args[1] === "group" && args[2] === "Group"),
     ).toBe(true);
     await vi.waitFor(() => expect(sockets.size).toBe(0));
   });
@@ -159,7 +159,7 @@ describe("HTTP analysis through the real TCP/USI session", () => {
     expect(commands.indexOf(command)).toBeLessThan(commands.indexOf("go infinite"));
     expect(saveAnalysisResults).toHaveBeenCalledTimes(3);
     for (const call of vi.mocked(saveAnalysisResults).mock.calls)
-      expect([...call[4].keys()]).toEqual([1, 2, 3]);
+      expect([...call[3].keys()]).toEqual([1, 2, 3]);
     expect(
       job
         .result()
@@ -245,7 +245,7 @@ describe("HTTP analysis through the real TCP/USI session", () => {
         expect(commands.filter((line) => line === "go infinite")).toHaveLength(8);
         expect(saveAnalysisResults).toHaveBeenCalledTimes(8);
         for (const call of vi.mocked(saveAnalysisResults).mock.calls)
-          expect([...call[4].keys()]).toEqual([1, 2, 3]);
+          expect([...call[3].keys()]).toEqual([1, 2, 3]);
         expect(await fs.readFile(path.join(directory, "a.kifu"), "utf8")).toContain("#評価値=");
         expect(await fs.readFile(path.join(directory, "b.kifu"), "utf8")).toContain("#評価値=");
         await vi.waitFor(() => expect(sockets.size).toBe(0));
@@ -264,7 +264,7 @@ describe("HTTP analysis through the real TCP/USI session", () => {
     expect(job.status().state).toBe("completed");
     expect(commands.some((command) => command.startsWith("setoption name MultiPV"))).toBe(false);
     for (const call of vi.mocked(saveAnalysisResults).mock.calls)
-      expect([...call[4].keys()]).toEqual([1, 2, 3]);
+      expect([...call[3].keys()]).toEqual([1, 2, 3]);
   });
 
   it("does not carry an override into a later job", async () => {
@@ -277,7 +277,7 @@ describe("HTTP analysis through the real TCP/USI session", () => {
     expect(second.job.status().state).toBe("completed");
     expect(commands.some((command) => command.startsWith("setoption name MultiPV"))).toBe(false);
     for (const call of vi.mocked(saveAnalysisResults).mock.calls)
-      expect([...call[4].keys()]).toEqual([1]);
+      expect([...call[3].keys()]).toEqual([1]);
   });
 
   it("uses server-resolved DB policy even if discovery cache changes", async () => {

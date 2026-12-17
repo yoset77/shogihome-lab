@@ -13,6 +13,8 @@ let updateEngineStmt: StatementSync | null = null;
 let getEngineStmt: StatementSync | null = null;
 let upsertResultStmt: StatementSync | null = null;
 let deleteResultStmt: StatementSync | null = null;
+let deleteOrphanedPositionStmt: StatementSync | null = null;
+let deleteOrphanedEngineStmt: StatementSync | null = null;
 
 export function initDatabase(dataDir: string) {
   try {
@@ -38,12 +40,9 @@ export function initDatabase(dataDir: string) {
     db.exec(`
       CREATE TABLE IF NOT EXISTS positions (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        sfen_hash INTEGER NOT NULL,
         sfen TEXT UNIQUE NOT NULL
       )
     `);
-
-    db.exec("CREATE INDEX IF NOT EXISTS idx_positions_hash ON positions(sfen_hash);");
 
     db.exec(`
       CREATE TABLE IF NOT EXISTS engines (
@@ -75,6 +74,13 @@ export function initDatabase(dataDir: string) {
 
     db.exec("BEGIN IMMEDIATE");
     try {
+      const positionColumns = db.prepare("PRAGMA table_info(positions)").all() as {
+        name: string;
+      }[];
+      if (positionColumns.some((column) => column.name === "sfen_hash")) {
+        db.exec("DROP INDEX IF EXISTS idx_positions_hash;");
+        db.exec("ALTER TABLE positions DROP COLUMN sfen_hash;");
+      }
       const resultColumns = db.prepare("PRAGMA table_info(analysis_results)").all() as unknown as {
         name: string;
       }[];
@@ -90,18 +96,26 @@ export function initDatabase(dataDir: string) {
       throw e;
     }
 
-    insertPositionStmt = db.prepare(
-      "INSERT OR IGNORE INTO positions (sfen_hash, sfen) VALUES (?, ?)",
-    );
-    getPositionStmt = db.prepare("SELECT id FROM positions WHERE sfen_hash = ? AND sfen = ?");
+    insertPositionStmt = db.prepare("INSERT OR IGNORE INTO positions (sfen) VALUES (?)");
+    getPositionStmt = db.prepare("SELECT id FROM positions WHERE sfen = ?");
     insertEngineStmt = db.prepare("INSERT OR IGNORE INTO engines (engine_key, name) VALUES (?, ?)");
     updateEngineStmt = db.prepare("UPDATE engines SET name = ? WHERE engine_key = ? AND name != ?");
     getEngineStmt = db.prepare("SELECT id FROM engines WHERE engine_key = ?");
     deleteResultStmt = db.prepare(`
       DELETE FROM analysis_results
-      WHERE position_id = (SELECT id FROM positions WHERE sfen_hash = ? AND sfen = ?)
+      WHERE position_id = (SELECT id FROM positions WHERE sfen = ?)
         AND engine_id = ?
         AND multipv = ?
+    `);
+    deleteOrphanedPositionStmt = db.prepare(`
+      DELETE FROM positions
+      WHERE sfen = ?
+        AND NOT EXISTS (SELECT 1 FROM analysis_results WHERE analysis_results.position_id = positions.id)
+    `);
+    deleteOrphanedEngineStmt = db.prepare(`
+      DELETE FROM engines
+      WHERE id = ?
+        AND NOT EXISTS (SELECT 1 FROM analysis_results WHERE analysis_results.engine_id = engines.id)
     `);
     upsertResultStmt = db.prepare(`
       INSERT INTO analysis_results (
@@ -141,6 +155,8 @@ export function closeDatabase() {
   getEngineStmt = null;
   upsertResultStmt = null;
   deleteResultStmt = null;
+  deleteOrphanedPositionStmt = null;
+  deleteOrphanedEngineStmt = null;
   const conn = db;
   db = null;
   conn?.close();
@@ -154,7 +170,6 @@ function requireDatabase(): DatabaseSync {
 }
 
 export function saveAnalysisResults(
-  sfenHash: bigint,
   sfen: string,
   engineKey: string,
   engineName: string,
@@ -181,10 +196,10 @@ export function saveAnalysisResults(
     conn.exec("BEGIN IMMEDIATE");
 
     // 1. 局面の確保 (存在しない場合は挿入)
-    insertPositionStmt.run(sfenHash, sfen);
+    insertPositionStmt.run(sfen);
 
-    // position_id の取得 (ハッシュと文字列の両方で完全一致を確認)
-    const positionRow = getPositionStmt.get(sfenHash, sfen) as { id: number };
+    // position_id の取得
+    const positionRow = getPositionStmt.get(sfen) as { id: number };
     if (!positionRow) throw new Error("Failed to get position_id");
     const positionId = positionRow.id;
 
@@ -260,7 +275,7 @@ export interface DBAnalysisResult {
   updated_at: number;
 }
 
-export function getAnalysisResults(sfenHash: bigint, sfen: string): DBAnalysisResult[] {
+export function getAnalysisResults(sfen: string): DBAnalysisResult[] {
   const stmt = requireDatabase().prepare(`
     SELECT
       e.id as engine_id,
@@ -278,10 +293,10 @@ export function getAnalysisResults(sfenHash: bigint, sfen: string): DBAnalysisRe
     FROM analysis_results r
     JOIN engines e ON r.engine_id = e.id
     JOIN positions p ON r.position_id = p.id
-    WHERE p.sfen_hash = ? AND p.sfen = ?
+    WHERE p.sfen = ?
   `);
 
-  return stmt.all(sfenHash, sfen) as unknown as DBAnalysisResult[];
+  return stmt.all(sfen) as unknown as DBAnalysisResult[];
 }
 
 export interface DBEngineStats {
@@ -375,29 +390,19 @@ export function cleanupAnalysisResults(minDepth: number): void {
   }
 }
 
-export function deleteAnalysisResult(
-  sfenHash: bigint,
-  sfen: string,
-  engineId: number,
-  multipv: number,
-): void {
+export function deleteAnalysisResult(sfen: string, engineId: number, multipv: number): void {
   const conn = requireDatabase();
-  if (!deleteResultStmt) {
+  if (!deleteResultStmt || !deleteOrphanedPositionStmt || !deleteOrphanedEngineStmt) {
     throw new Error("Analysis database delete statement is not initialized");
   }
   try {
     conn.exec("BEGIN IMMEDIATE");
-    deleteResultStmt.run(sfenHash, sfen, engineId, multipv);
-    // 参照されなくなった局面データをクリーンアップ
-    conn.exec(`
-      DELETE FROM positions
-      WHERE NOT EXISTS (SELECT 1 FROM analysis_results WHERE analysis_results.position_id = positions.id)
-    `);
-    // 参照されなくなったエンジンデータをクリーンアップ
-    conn.exec(`
-      DELETE FROM engines
-      WHERE NOT EXISTS (SELECT 1 FROM analysis_results WHERE analysis_results.engine_id = engines.id)
-    `);
+    const result = deleteResultStmt.run(sfen, engineId, multipv);
+    if (result.changes > 0) {
+      // Only the deleted result's position and engine can become orphaned.
+      deleteOrphanedPositionStmt.run(sfen);
+      deleteOrphanedEngineStmt.run(engineId);
+    }
     conn.exec("COMMIT");
   } catch (e) {
     try {

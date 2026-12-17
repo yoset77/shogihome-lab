@@ -515,7 +515,7 @@ describe("Engine State Regression Tests", () => {
     stream.write("bestmove 7g7f\n");
 
     await vi.waitFor(() => expect(mockSaveAnalysisResults).toHaveBeenCalledOnce());
-    const savedInfos = mockSaveAnalysisResults.mock.calls[0][4];
+    const savedInfos = mockSaveAnalysisResults.mock.calls[0][3];
     expect([...savedInfos.keys()]).toEqual([1, 2]);
     expect(savedInfos.get(1)).toEqual(
       expect.objectContaining({
@@ -546,7 +546,7 @@ describe("Engine State Regression Tests", () => {
     stream.write("bestmove 7g7f\n");
 
     await vi.waitFor(() => expect(mockSaveAnalysisResults).toHaveBeenCalledOnce());
-    const savedInfo = mockSaveAnalysisResults.mock.calls[0][4].get(1);
+    const savedInfo = mockSaveAnalysisResults.mock.calls[0][3].get(1);
     expect(savedInfo).toEqual(expect.objectContaining({ scoreMate: 5, pv: ["7g7f", "3c3d"] }));
     expect(savedInfo?.scoreCP).toBeUndefined();
     expect(savedInfo?.lowerbound).toBeUndefined();
@@ -567,7 +567,7 @@ describe("Engine State Regression Tests", () => {
     stream.write("bestmove 7g7f\n");
 
     await vi.waitFor(() => expect(mockSaveAnalysisResults).toHaveBeenCalledOnce());
-    const savedInfos = mockSaveAnalysisResults.mock.calls[0][4];
+    const savedInfos = mockSaveAnalysisResults.mock.calls[0][3];
     expect([...savedInfos.keys()]).toEqual([1, 2]);
     expect(savedInfos.get(1)?.pv?.[0]).toBe("7g7f");
     expect(savedInfos.get(2)?.pv?.[0]).toBe("2g2f");
