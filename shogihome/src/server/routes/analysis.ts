@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { validator } from "hono/validator";
 import events from "node:events";
-import { getNormalizedSfenAndHash } from "@/server/usi/sfen";
+import { getNormalizedSfen } from "@/server/usi/sfen";
 import { resolveWritableKifuPath } from "@/server/helpers/kifu";
 import { writeStreamAtomic } from "@/server/file/atomic_stream";
 import {
@@ -39,12 +39,12 @@ export const analysisRoutes = new Hono<AppEnv>()
         return sendError(c, 400, "sfen is required");
       }
 
-      const parsed = getNormalizedSfenAndHash(sfen);
-      if (!parsed) {
+      const normalizedSfen = getNormalizedSfen(sfen);
+      if (!normalizedSfen) {
         return c.json([]);
       }
 
-      const results = getAnalysisResults(parsed.hash, parsed.sfen);
+      const results = getAnalysisResults(normalizedSfen);
       return c.json(await sortAnalysisResultsForDisplay(results));
     },
   )
@@ -92,11 +92,11 @@ export const analysisRoutes = new Hono<AppEnv>()
       if (typeof multipv !== "number" || !Number.isInteger(multipv) || multipv < 1) {
         return sendError(c, 400, "multipv must be a positive integer");
       }
-      const parsed = getNormalizedSfenAndHash(sfen);
-      if (!parsed) {
+      const normalizedSfen = getNormalizedSfen(sfen);
+      if (!normalizedSfen) {
         return sendError(c, 400, "invalid sfen");
       }
-      deleteAnalysisResult(parsed.hash, parsed.sfen, engineId, multipv);
+      deleteAnalysisResult(normalizedSfen, engineId, multipv);
       return c.text("ok");
     },
   )

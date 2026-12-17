@@ -235,12 +235,7 @@ describe("Analysis DB API error handling", () => {
     });
 
     expect(response.status).toBe(200);
-    expect(sqliteMock.deleteAnalysisResult).toHaveBeenCalledWith(
-      expect.any(BigInt),
-      expect.any(String),
-      1,
-      1,
-    );
+    expect(sqliteMock.deleteAnalysisResult).toHaveBeenCalledWith(expect.any(String), 1, 1);
   });
 
   it("should return 400 when delete fails due to missing sfen", async () => {

@@ -26,7 +26,7 @@ Server data rootは [`src/node/proc/path.ts`](../../shogihome/src/node/proc/path
 [`database/sqlite.ts`](../../shogihome/src/server/database/sqlite.ts) が `analysis.db` を所有します。Engine sessionが正規化局面と完了した解析結果を供給し、[`routes/analysis.ts`](../../shogihome/src/server/routes/analysis.ts) が検索、管理、exportのHTTP境界を提供します。
 
 - 局面、engine、解析結果にまたがる更新はtransactionで適用します。
-- Position hashは検索indexであり、identityの唯一の根拠ではありません。正規化SFENも比較します。
+- 局面の同一性は正規化SFENの一意制約で判定し、検索キーにも正規化SFENを使います。
 - 競合する解析結果の優先規則はDB implementationとテストを正本とします。
 - 検索結果の表示順はランチャーのエンジン設定順を優先し、未登録エンジンは表示名の自然順で後置します。並び順の解決と揮発性キャッシュは [`analysis/engine_order.ts`](../../shogihome/src/server/analysis/engine_order.ts) が所有し、設定取得の遅延や失敗で検索自体を失敗させません。
 - Analysis DBはkifu indexとは独立しており、一方を他方から再構築しません。

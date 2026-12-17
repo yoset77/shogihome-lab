@@ -43,15 +43,15 @@ describe("server/database/sqlite", () => {
   });
 
   it("reports an initialization failure for every query and management operation", () => {
-    expect(getAnalysisResults(1n, "sfen")).toEqual([]);
+    expect(getAnalysisResults("sfen")).toEqual([]);
     closeDatabase();
     const dbPath = path.join(testDataDir, "analysis.db");
     fs.writeFileSync(dbPath, "not a database");
     initDatabase(testDataDir);
     for (const operation of [
-      () => getAnalysisResults(1n, "sfen"),
+      () => getAnalysisResults("sfen"),
       () => getAnalysisDBStats(),
-      () => deleteAnalysisResult(1n, "sfen", 1, 1),
+      () => deleteAnalysisResult("sfen", 1, 1),
       () => deleteAnalysisResultsByEngine(1),
       () => cleanupAnalysisResults(10),
       () => exportAnalysisResultsByEngine(1).next(),
@@ -62,7 +62,7 @@ describe("server/database/sqlite", () => {
     }
     fs.rmSync(dbPath);
     initDatabase(testDataDir);
-    expect(getAnalysisResults(1n, "sfen")).toEqual([]);
+    expect(getAnalysisResults("sfen")).toEqual([]);
   });
 
   it("propagates SQL errors while querying the initialized database", () => {
@@ -72,7 +72,7 @@ describe("server/database/sqlite", () => {
     } finally {
       conn.close();
     }
-    expect(() => getAnalysisResults(1n, "sfen")).toThrow("no such table");
+    expect(() => getAnalysisResults("sfen")).toThrow("no such table");
     expect(() => getMigrationSummary(new Map(), new Map())).toThrow("no such table");
   });
 
@@ -80,7 +80,7 @@ describe("server/database/sqlite", () => {
     const infos = new Map<number, USIInfoCommand>();
     infos.set(1, { depth: 10, scoreCP: 300, pv: ["7g7f"] });
 
-    saveAnalysisResults(12345n, "test sfen 1", "test-engine", "Test Engine v1", infos);
+    saveAnalysisResults("test sfen 1", "test-engine", "Test Engine v1", infos);
 
     const dbPath = path.join(testDataDir, "analysis.db");
     const db = new DatabaseSync(dbPath);
@@ -99,7 +99,7 @@ describe("server/database/sqlite", () => {
 
     // Save with higher depth
     infos.set(1, { depth: 12, scoreCP: 350, pv: ["7g7f", "3c3d"] });
-    saveAnalysisResults(12345n, "test sfen 1", "test-engine", "Test Engine v1", infos);
+    saveAnalysisResults("test sfen 1", "test-engine", "Test Engine v1", infos);
 
     const rows2 = db
       .prepare("SELECT * FROM analysis_results")
@@ -110,7 +110,7 @@ describe("server/database/sqlite", () => {
 
     // Save with lower depth (should not update)
     infos.set(1, { depth: 8, scoreCP: 200, pv: ["7g7f"] });
-    saveAnalysisResults(12345n, "test sfen 1", "test-engine", "Test Engine v1", infos);
+    saveAnalysisResults("test sfen 1", "test-engine", "Test Engine v1", infos);
 
     const rows3 = db
       .prepare("SELECT * FROM analysis_results")
@@ -126,7 +126,7 @@ describe("server/database/sqlite", () => {
     infos.set(1, { depth: 15, scoreCP: 400, pv: ["7g7f"] });
     infos.set(2, { depth: 14, scoreCP: 200, pv: ["2g2f"] });
 
-    saveAnalysisResults(67890n, "test sfen 2", "test-engine", "Test Engine v1", infos);
+    saveAnalysisResults("test sfen 2", "test-engine", "Test Engine v1", infos);
 
     const dbPath = path.join(testDataDir, "analysis.db");
     const db = new DatabaseSync(dbPath);
@@ -154,9 +154,9 @@ describe("server/database/sqlite", () => {
     infos.set(1, { depth: 15, scoreCP: 100, lowerbound: true, pv: ["7g7f"] });
     infos.set(2, { depth: 15, scoreCP: -50, upperbound: true, pv: ["2g2f"] });
 
-    saveAnalysisResults(67890n, "bounded sfen", "test-engine", "Test Engine", infos);
+    saveAnalysisResults("bounded sfen", "test-engine", "Test Engine", infos);
 
-    const results = getAnalysisResults(67890n, "bounded sfen");
+    const results = getAnalysisResults("bounded sfen");
     expect(results).toHaveLength(2);
     expect(results.find((result) => result.multipv === 1)?.score_bound).toBe("lower");
     expect(results.find((result) => result.multipv === 2)?.score_bound).toBe("upper");
@@ -165,12 +165,12 @@ describe("server/database/sqlite", () => {
   it("should prefer an exact result at the same depth", () => {
     const infos = new Map<number, USIInfoCommand>();
     infos.set(1, { depth: 15, scoreCP: 100, lowerbound: true, pv: ["7g7f"] });
-    saveAnalysisResults(67890n, "same-depth sfen", "test-engine", "Test Engine", infos);
+    saveAnalysisResults("same-depth sfen", "test-engine", "Test Engine", infos);
 
     infos.set(1, { depth: 15, scoreCP: 120, pv: ["7g7f", "3c3d"] });
-    saveAnalysisResults(67890n, "same-depth sfen", "test-engine", "Test Engine", infos);
+    saveAnalysisResults("same-depth sfen", "test-engine", "Test Engine", infos);
 
-    const result = getAnalysisResults(67890n, "same-depth sfen")[0];
+    const result = getAnalysisResults("same-depth sfen")[0];
     expect(result.score_cp).toBe(120);
     expect(result.score_bound).toBe("exact");
   });
@@ -178,17 +178,17 @@ describe("server/database/sqlite", () => {
   it("should not replace a bounded score with scoreless info at the same depth", () => {
     const infos = new Map<number, USIInfoCommand>();
     infos.set(1, { depth: 15, scoreCP: 100, lowerbound: true, pv: ["7g7f"] });
-    saveAnalysisResults(67890n, "scoreless sfen", "test-engine", "Test Engine", infos);
+    saveAnalysisResults("scoreless sfen", "test-engine", "Test Engine", infos);
 
     infos.set(1, { depth: 15, pv: ["7g7f", "3c3d"] });
-    saveAnalysisResults(67890n, "scoreless sfen", "test-engine", "Test Engine", infos);
+    saveAnalysisResults("scoreless sfen", "test-engine", "Test Engine", infos);
 
-    const result = getAnalysisResults(67890n, "scoreless sfen")[0];
+    const result = getAnalysisResults("scoreless sfen")[0];
     expect(result.score_cp).toBe(100);
     expect(result.score_bound).toBe("lower");
   });
 
-  it("should migrate an existing analysis database to add score bounds", () => {
+  it("should migrate an existing analysis database to add score bounds and remove the position hash", () => {
     closeDatabase();
     const dbPath = path.join(testDataDir, "analysis.db");
     fs.rmSync(dbPath, { force: true });
@@ -199,6 +199,7 @@ describe("server/database/sqlite", () => {
         sfen_hash INTEGER NOT NULL,
         sfen TEXT UNIQUE NOT NULL
       );
+      CREATE INDEX idx_positions_hash ON positions(sfen_hash);
       CREATE TABLE engines (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         engine_key TEXT UNIQUE NOT NULL,
@@ -227,26 +228,41 @@ describe("server/database/sqlite", () => {
 
     initDatabase(testDataDir);
 
-    const result = getAnalysisResults(1n, "legacy sfen")[0];
+    const migratedDb = new DatabaseSync(dbPath);
+    try {
+      expect(
+        (migratedDb.prepare("PRAGMA table_info(positions)").all() as { name: string }[]).map(
+          (column) => column.name,
+        ),
+      ).toEqual(["id", "sfen"]);
+      expect(
+        migratedDb
+          .prepare(
+            "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_positions_hash'",
+          )
+          .get(),
+      ).toBeUndefined();
+    } finally {
+      migratedDb.close();
+    }
+
+    const result = getAnalysisResults("legacy sfen")[0];
     expect(result.score_bound).toBe("exact");
     expect(result.score_cp).toBe(50);
   });
 
-  it("should handle hash collisions by verifying SFEN string", () => {
+  it("should keep distinct SFEN positions separate", () => {
     const infos1 = new Map<number, USIInfoCommand>();
     infos1.set(1, { depth: 10, scoreCP: 100, pv: ["7g7f"] });
 
     const infos2 = new Map<number, USIInfoCommand>();
     infos2.set(1, { depth: 10, scoreCP: 200, pv: ["2g2f"] });
 
-    const sharedHash = 99999n;
+    saveAnalysisResults("sfen A", "engine-1", "Engine 1", infos1);
+    saveAnalysisResults("sfen B", "engine-1", "Engine 1", infos2);
 
-    // Save two different positions with the same hash
-    saveAnalysisResults(sharedHash, "sfen A", "engine-1", "Engine 1", infos1);
-    saveAnalysisResults(sharedHash, "sfen B", "engine-1", "Engine 1", infos2);
-
-    const resultsA = getAnalysisResults(sharedHash, "sfen A");
-    const resultsB = getAnalysisResults(sharedHash, "sfen B");
+    const resultsA = getAnalysisResults("sfen A");
+    const resultsB = getAnalysisResults("sfen B");
 
     expect(resultsA.length).toBe(1);
     expect(resultsA[0].score_cp).toBe(100);
@@ -254,7 +270,7 @@ describe("server/database/sqlite", () => {
     expect(resultsB.length).toBe(1);
     expect(resultsB[0].score_cp).toBe(200);
 
-    const resultsC = getAnalysisResults(sharedHash, "sfen C");
+    const resultsC = getAnalysisResults("sfen C");
     expect(resultsC.length).toBe(0);
   });
 
@@ -280,7 +296,7 @@ describe("server/database/sqlite", () => {
   it("should return correct stats for engines", () => {
     const infos = new Map<number, USIInfoCommand>();
     infos.set(1, { depth: 10, scoreCP: 100, pv: ["7g7f"] });
-    saveAnalysisResults(1n, "sfen 1", "engine-1", "Engine 1", infos);
+    saveAnalysisResults("sfen 1", "engine-1", "Engine 1", infos);
 
     const stats = getAnalysisDBStats();
     expect(stats.length).toBe(1);
@@ -293,8 +309,8 @@ describe("server/database/sqlite", () => {
   it("should delete results by engine", () => {
     const infos = new Map<number, USIInfoCommand>();
     infos.set(1, { depth: 10, scoreCP: 100, pv: ["7g7f"] });
-    saveAnalysisResults(1n, "sfen 1", "engine-1", "Engine 1", infos);
-    saveAnalysisResults(2n, "sfen 2", "engine-2", "Engine 2", infos);
+    saveAnalysisResults("sfen 1", "engine-1", "Engine 1", infos);
+    saveAnalysisResults("sfen 2", "engine-2", "Engine 2", infos);
 
     const statsBefore = getAnalysisDBStats();
     expect(statsBefore.length).toBe(2);
@@ -313,8 +329,8 @@ describe("server/database/sqlite", () => {
     const infos2 = new Map<number, USIInfoCommand>();
     infos2.set(1, { depth: 20, scoreCP: 200, pv: ["7g7f"] });
 
-    saveAnalysisResults(1n, "sfen 1", "engine-1", "Engine 1", infos1);
-    saveAnalysisResults(2n, "sfen 2", "engine-1", "Engine 1", infos2);
+    saveAnalysisResults("sfen 1", "engine-1", "Engine 1", infos1);
+    saveAnalysisResults("sfen 2", "engine-1", "Engine 1", infos2);
 
     expect(getAnalysisDBStats()[0].record_count).toBe(2);
 
@@ -325,11 +341,56 @@ describe("server/database/sqlite", () => {
     expect(statsAfter[0].min_depth).toBe(20);
   });
 
+  it("removes only records orphaned by a single result deletion", () => {
+    const infos = new Map<number, USIInfoCommand>([[1, { depth: 10, scoreCP: 100, pv: ["7g7f"] }]]);
+    saveAnalysisResults("shared sfen", "engine-1", "Engine 1", infos);
+    saveAnalysisResults("shared sfen", "engine-2", "Engine 2", infos);
+    saveAnalysisResults("other sfen", "engine-1", "Engine 1", infos);
+
+    const initialStats = getAnalysisDBStats();
+    const engine1Id = initialStats.find((stat) => stat.engine_key === "engine-1")!.id;
+    const engine2Id = initialStats.find((stat) => stat.engine_key === "engine-2")!.id;
+
+    deleteAnalysisResult("shared sfen", engine1Id, 1);
+    expect(getAnalysisResults("shared sfen")).toMatchObject([
+      { engine_key: "engine-2", multipv: 1 },
+    ]);
+    expect(getAnalysisDBStats().map((stat) => [stat.engine_key, stat.record_count])).toEqual(
+      expect.arrayContaining([
+        ["engine-1", 1],
+        ["engine-2", 1],
+      ]),
+    );
+
+    deleteAnalysisResult("shared sfen", engine2Id, 1);
+    expect(getAnalysisResults("shared sfen")).toEqual([]);
+    const remainingStats = getAnalysisDBStats();
+    expect(remainingStats.map((stat) => [stat.engine_key, stat.record_count])).toEqual([
+      ["engine-1", 1],
+    ]);
+
+    const dbPath = path.join(testDataDir, "analysis.db");
+    const db = new DatabaseSync(dbPath);
+    try {
+      expect(
+        db.prepare("SELECT COUNT(*) AS count FROM positions WHERE sfen = ?").get("shared sfen"),
+      ).toEqual({ count: 0 });
+      expect(
+        db.prepare("SELECT COUNT(*) AS count FROM engines WHERE engine_key = ?").get("engine-2"),
+      ).toEqual({ count: 0 });
+    } finally {
+      db.close();
+    }
+
+    deleteAnalysisResult("other sfen", engine1Id, 1);
+    expect(getAnalysisDBStats()).toEqual([]);
+  });
+
   it("should export results in YaneuraOu format", () => {
     const infos = new Map<number, USIInfoCommand>();
     infos.set(1, { depth: 15, scoreCP: 50, pv: ["7g7f", "3c3d"] });
     infos.set(2, { depth: 15, scoreCP: -20, pv: ["2g2f"] });
-    saveAnalysisResults(1n, "sfen-data", "engine-1", "Engine 1", infos);
+    saveAnalysisResults("sfen-data", "engine-1", "Engine 1", infos);
 
     const stats = getAnalysisDBStats();
     const generator = exportAnalysisResultsByEngine(stats[0].id);
@@ -343,13 +404,13 @@ describe("server/database/sqlite", () => {
 
   it.each(USI_PV_ENDS)("preserves %s in the DB without exporting it as a book move", (end) => {
     const infos = new Map<number, USIInfoCommand>([[1, { depth: 15, scoreCP: 0, pv: [end] }]]);
-    saveAnalysisResults(1n, "sfen-data", "engine-1", "Engine 1", infos);
+    saveAnalysisResults("sfen-data", "engine-1", "Engine 1", infos);
     const engineId = getAnalysisDBStats()[0].id;
-    expect(getAnalysisResults(1n, "sfen-data")[0]).toMatchObject({ score_cp: 0, pv: end });
+    expect(getAnalysisResults("sfen-data")[0]).toMatchObject({ score_cp: 0, pv: end });
     expect([...exportAnalysisResultsByEngine(engineId)]).toEqual(["#YANEURAOU-DB2016 1.00\n"]);
 
     infos.set(2, { depth: 15, scoreCP: 0, pv: ["7g7f", end] });
-    saveAnalysisResults(1n, "sfen-data", "engine-1", "Engine 1", infos);
+    saveAnalysisResults("sfen-data", "engine-1", "Engine 1", infos);
     expect([...exportAnalysisResultsByEngine(engineId)]).toEqual([
       "#YANEURAOU-DB2016 1.00\n",
       "sfen sfen-data 1\n",
@@ -361,7 +422,7 @@ describe("server/database/sqlite", () => {
     const infos = new Map<number, USIInfoCommand>();
     infos.set(1, { depth: 15, scoreCP: 50, lowerbound: true, pv: ["7g7f"] });
     infos.set(2, { depth: 15, scoreCP: -20, pv: ["2g2f"] });
-    saveAnalysisResults(1n, "sfen-data", "engine-1", "Engine 1", infos);
+    saveAnalysisResults("sfen-data", "engine-1", "Engine 1", infos);
 
     const generator = exportAnalysisResultsByEngine(getAnalysisDBStats()[0].id);
     expect(Array.from(generator)).toEqual([

@@ -2,7 +2,7 @@ import net from "net";
 import { randomUUID } from "node:crypto";
 import readline from "readline";
 import { WebSocket } from "ws";
-import { getNormalizedSfenAndHash } from "@/server/usi/sfen";
+import { getNormalizedSfen } from "@/server/usi/sfen";
 import { saveAnalysisResults } from "@/server/database/sqlite";
 import { isUSITerminalOutput, type USIInfoCommand } from "@/common/game/usi";
 import { parseAnalysisInfo } from "@/common/analysis/types";
@@ -672,12 +672,12 @@ export class EngineSession {
     }
     const validInfos = selectAnalysisInfosForSave(this.lastInfos, ANALYSIS_DB_MIN_DEPTH);
     if (validInfos.size === 0) return;
-    const parsedSfen = getNormalizedSfenAndHash(this.pendingGoSfen);
-    if (!parsedSfen) return;
+    const sfen = getNormalizedSfen(this.pendingGoSfen);
+    if (!sfen) return;
     const engineKey = this.currentEngineConfig.analysisDBGroupId || this.currentEngineConfig.id;
     const engineName =
       this.currentEngineConfig.analysisDBGroupName || this.currentEngineConfig.name;
-    saveAnalysisResults(parsedSfen.hash, parsedSfen.sfen, engineKey, engineName, validInfos);
+    saveAnalysisResults(sfen, engineKey, engineName, validInfos);
   }
 
   private setupEngineHandlers(

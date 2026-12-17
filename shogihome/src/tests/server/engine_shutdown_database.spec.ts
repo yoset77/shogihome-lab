@@ -7,7 +7,7 @@ import { EngineSession } from "@/server/engine/session";
 import { EngineState, type EngineConfig, type EngineHandle } from "@/server/engine/types";
 import { CONNECTION_PROTECTION_TIMEOUT } from "@/server/config";
 import { initDatabase, closeDatabase, getAnalysisResults } from "@/server/database/sqlite";
-import { getNormalizedSfenAndHash } from "@/server/usi/sfen";
+import { getNormalizedSfen } from "@/server/usi/sfen";
 import { getTempPathForTesting } from "@/tests/helpers/temp";
 
 describe("engine shutdown with the analysis database", () => {
@@ -23,8 +23,8 @@ describe("engine shutdown with the analysis database", () => {
     (reason) => {
       const dataDir = path.join(getTempPathForTesting(), reason);
       initDatabase(dataDir);
-      const position = getNormalizedSfenAndHash("position startpos")!;
-      const results = () => getAnalysisResults(position.hash, position.sfen);
+      const sfen = getNormalizedSfen("position startpos")!;
+      const results = () => getAnalysisResults(sfen);
       const ws = Object.assign(new EventEmitter(), {
         readyState: WebSocket.OPEN as number,
         send: vi.fn(),

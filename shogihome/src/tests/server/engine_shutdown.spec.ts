@@ -12,7 +12,7 @@ import {
 } from "@/server/config";
 import { saveAnalysisResults } from "@/server/database/sqlite";
 import { decodeServerRelayMessage, encodeClientRelayMessage } from "@/common/engine/relay_protocol";
-import { getNormalizedSfenAndHash } from "@/server/usi/sfen";
+import { getNormalizedSfen } from "@/server/usi/sfen";
 
 vi.mock("@/server/database/sqlite", () => ({ saveAnalysisResults: vi.fn() }));
 
@@ -112,10 +112,9 @@ describe("engine shutdown persistence", () => {
 
         output.write("info depth 101 score cp 20 pv 7g7f 3c3d\n");
         output.write("bestmove 7g7f\n");
-        const position = getNormalizedSfenAndHash("position startpos")!;
+        const sfen = getNormalizedSfen("position startpos")!;
         expect(saveAnalysisResults).toHaveBeenCalledExactlyOnceWith(
-          position.hash,
-          position.sfen,
+          sfen,
           "test",
           "Test",
           new Map([[1, expect.objectContaining({ depth: 101, nodes: 123, scoreCP: 20 })]]),
@@ -288,7 +287,7 @@ describe("engine shutdown persistence", () => {
     output.write("info depth 100 multipv 2 score cp 20 pv 7g7f\n");
     output.write("info depth 101 multipv 1 score cp 30 upperbound pv 7g7f\n");
     output.write("bestmove 7g7f\n");
-    const [, , key, name, infos] = vi.mocked(saveAnalysisResults).mock.calls[0];
+    const [, key, name, infos] = vi.mocked(saveAnalysisResults).mock.calls[0];
     expect([key, name]).toEqual(["group", "Group"]);
     expect([...infos.keys()]).toEqual([1]);
     expect(infos.get(1)).toMatchObject({ depth: 101, upperbound: true });
