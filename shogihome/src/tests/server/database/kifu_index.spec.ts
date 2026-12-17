@@ -70,14 +70,14 @@ describe("server/database/kifu_index", () => {
 
   it("should return matched_ply when searching by position", () => {
     const positions = [
-      { sfen_hash: 100n, sfen: "pos1", ply: 0 },
-      { sfen_hash: 200n, sfen: "pos2", ply: 5 },
-      { sfen_hash: 300n, sfen: "pos3", ply: 10 },
+      { sfen: "pos1", ply: 0 },
+      { sfen: "pos2", ply: 5 },
+      { sfen: "pos3", ply: 10 },
     ];
 
     upsertKifuFile(makeMetadata("test1.kif"), positions);
 
-    const results = searchKifu({ sfenHash: 200n, sfen: "pos2" });
+    const results = searchKifu({ sfen: "pos2" });
     expect(results.length).toBe(1);
     expect(results[0].file_path).toBe("test1.kif");
     expect(results[0].matched_ply).toBe(5);
@@ -114,7 +114,7 @@ describe("server/database/kifu_index", () => {
     metadata.strategy_score = 0.99;
     metadata.strategy_classifier_version = "v3-12-24-moves";
     metadata.strategy_index_version = 1;
-    upsertKifuFile(metadata, [{ sfen_hash: 100n, sfen: "pos1", ply: 0 }]);
+    upsertKifuFile(metadata, [{ sfen: "pos1", ply: 0 }]);
 
     const results = searchKifu({ strategy: "角換わり" });
     expect(results).toHaveLength(1);
@@ -190,7 +190,7 @@ describe("server/database/kifu_index", () => {
         strategy_classifier_version: null,
         strategy_index_version: 0,
       });
-      expect(migratedDb.prepare("PRAGMA user_version").get()).toEqual({ user_version: 3 });
+      expect(migratedDb.prepare("PRAGMA user_version").get()).toEqual({ user_version: 4 });
     } finally {
       migratedDb.close();
     }
@@ -200,7 +200,7 @@ describe("server/database/kifu_index", () => {
     closeDatabase();
     fs.rmSync(path.join(testDataDir, "kifu_index.db"), { force: true });
     const futureDb = new DatabaseSync(path.join(testDataDir, "kifu_index.db"));
-    futureDb.exec("PRAGMA user_version = 4");
+    futureDb.exec("PRAGMA user_version = 5");
     futureDb.close();
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
 
@@ -218,9 +218,191 @@ describe("server/database/kifu_index", () => {
     }
   });
 
+  it("rebuilds the optimized indexes when migrating from schema version 3", () => {
+    const positionQuery = { sfen: "shared" };
+    upsertKifuFile(
+      {
+        ...makeMetadata("legacy.kif"),
+        strategy: "角換わり",
+        strategy_index_version: 1,
+        position_index_version: 1,
+        outcome: "blackWin",
+      },
+      [{ sfen: "shared", ply: 4, next_move: "☗７六歩" }],
+    );
+    const beforePath = getKifuFileByPath("legacy.kif");
+    const beforeSearch = searchKifu({ ...positionQuery, startDate: "2024/01" });
+    expect(beforeSearch).toHaveLength(1);
+
+    // Downgrade only the index definitions and schema version, keeping the
+    // current tables and rows intact.
+    closeDatabase();
+    const legacyDb = new DatabaseSync(path.join(testDataDir, "kifu_index.db"));
+    legacyDb.exec(`
+      DROP INDEX idx_kifu_files_sort;
+      CREATE INDEX idx_kifu_files_sort ON kifu_files(start_date DESC, indexed_at DESC);
+      DROP INDEX idx_kifu_positions_lookup;
+      CREATE INDEX idx_kifu_positions_lookup ON kifu_positions(position_id);
+      ALTER TABLE positions ADD COLUMN sfen_hash INTEGER NOT NULL DEFAULT 0;
+      CREATE INDEX idx_positions_hash ON positions(sfen_hash);
+      PRAGMA user_version = 3;
+    `);
+    const legacySchemaVersion = legacyDb.prepare("PRAGMA schema_version").get();
+    legacyDb.close();
+
+    initDatabase(testDataDir);
+    expect(getKifuFileByPath("legacy.kif")).toEqual(beforePath);
+    expect(searchKifu({ ...positionQuery, startDate: "2024/01" })).toEqual(beforeSearch);
+
+    const migratedDb = new DatabaseSync(path.join(testDataDir, "kifu_index.db"));
+    try {
+      expect(migratedDb.prepare("PRAGMA user_version").get()).toEqual({ user_version: 4 });
+      expect(migratedDb.prepare("PRAGMA schema_version").get()).not.toEqual(legacySchemaVersion);
+      const indexes = migratedDb
+        .prepare(
+          "SELECT name, sql FROM sqlite_master WHERE type = 'index' AND name IN ('idx_kifu_files_sort', 'idx_kifu_positions_lookup', 'idx_positions_hash') ORDER BY name",
+        )
+        .all() as { name: string; sql: string }[];
+      expect(indexes).toEqual([
+        {
+          name: "idx_kifu_files_sort",
+          sql: expect.stringContaining("ON kifu_files(start_date, indexed_at)"),
+        },
+        {
+          name: "idx_kifu_positions_lookup",
+          sql: expect.stringContaining(
+            "ON kifu_positions(position_id, is_variation, kifu_id, ply, next_move)",
+          ),
+        },
+      ]);
+      expect(
+        (migratedDb.prepare("PRAGMA table_info(positions)").all() as { name: string }[]).map(
+          (column) => column.name,
+        ),
+      ).toEqual(["id", "sfen"]);
+    } finally {
+      migratedDb.close();
+    }
+
+    // Reinitializing an up-to-date database must not rebuild its indexes.
+    const schemaVersion = (() => {
+      const db = new DatabaseSync(path.join(testDataDir, "kifu_index.db"));
+      try {
+        return db.prepare("PRAGMA schema_version").get();
+      } finally {
+        db.close();
+      }
+    })();
+    initDatabase(testDataDir);
+    expect(getKifuCount()).toBe(1);
+    expect(getKifuFileByPath("legacy.kif")).toEqual(beforePath);
+    const restartedDb = new DatabaseSync(path.join(testDataDir, "kifu_index.db"));
+    try {
+      expect(restartedDb.prepare("PRAGMA schema_version").get()).toEqual(schemaVersion);
+    } finally {
+      restartedDb.close();
+    }
+  });
+
+  it("searches start dates by prefix range at year, month, and day precision", () => {
+    for (const [filePath, startDate] of [
+      ["year-only.kif", "2024"],
+      ["month.kif", "2024/01"],
+      ["day.kif", "2024/01/01"],
+      ["february.kif", "2024/02/01"],
+      ["december.kif", "2024/12"],
+      ["next-year.kif", "2025"],
+      ["undated.kif", undefined],
+    ] as const) {
+      upsertKifuFile({ ...makeMetadata(filePath), start_date: startDate }, []);
+    }
+
+    const pathsFor = (startDate: string) =>
+      searchKifu({ startDate })
+        .map((row) => row.file_path)
+        .sort();
+    expect(pathsFor("2024")).toEqual([
+      "day.kif",
+      "december.kif",
+      "february.kif",
+      "month.kif",
+      "year-only.kif",
+    ]);
+    expect(pathsFor("2024/01")).toEqual(["day.kif", "month.kif"]);
+    expect(pathsFor("2024/01/01")).toEqual(["day.kif"]);
+    expect(pathsFor("2024/12")).toEqual(["december.kif"]);
+    expect(getKifuSearchCount({ startDate: "2024" })).toBe(5);
+    expect(() => searchKifu({ startDate: "2024/1" })).toThrow();
+    expect(() => searchKifu({ startDate: "2024/13" })).toThrow();
+  });
+
+  it("searches start dates at month, leap-day, and year boundaries", () => {
+    for (const [filePath, startDate] of [
+      ["september-09.kif", "2024/09/09"],
+      ["september-30.kif", "2024/09/30"],
+      ["october.kif", "2024/10"],
+      ["leap-day.kif", "2024/02/29"],
+      ["year-end.kif", "2024/12/31"],
+      ["max-year.kif", "9999/12/31"],
+    ] as const) {
+      upsertKifuFile({ ...makeMetadata(filePath), start_date: startDate }, []);
+    }
+
+    const pathsFor = (startDate: string) =>
+      searchKifu({ startDate })
+        .map((row) => row.file_path)
+        .sort();
+    expect(pathsFor("2024/09")).toEqual(["september-09.kif", "september-30.kif"]);
+    expect(pathsFor("2024/09/09")).toEqual(["september-09.kif"]);
+    expect(pathsFor("2024/02/29")).toEqual(["leap-day.kif"]);
+    expect(pathsFor("2024/12")).toEqual(["year-end.kif"]);
+    expect(pathsFor("2024/12/31")).toEqual(["year-end.kif"]);
+    expect(pathsFor("9999")).toEqual(["max-year.kif"]);
+    expect(pathsFor("9999/12/31")).toEqual(["max-year.kif"]);
+  });
+
+  it("orders equal dates by indexed_at then id, with null dates last", () => {
+    for (const [filePath, startDate] of [
+      ["first.kif", "2024/05/01"],
+      ["second.kif", "2024/05/01"],
+      ["third.kif", "2024/05/01"],
+      ["undated.kif", undefined],
+      ["dated-later.kif", "2024/05/02"],
+    ] as const) {
+      upsertKifuFile({ ...makeMetadata(filePath), start_date: startDate }, []);
+    }
+
+    // Force deterministic indexed_at values, including ties broken by id.
+    closeDatabase();
+    const db = new DatabaseSync(path.join(testDataDir, "kifu_index.db"));
+    try {
+      const update = db.prepare("UPDATE kifu_files SET indexed_at = ? WHERE file_path = ?");
+      for (const [filePath, indexedAt] of [
+        ["first.kif", 1000],
+        ["second.kif", 3000],
+        ["third.kif", 3000],
+        ["undated.kif", 9999],
+        ["dated-later.kif", 1],
+      ] as const) {
+        update.run(indexedAt, filePath);
+      }
+    } finally {
+      db.close();
+    }
+    initDatabase(testDataDir);
+
+    expect(searchKifu({}).map((row) => row.file_path)).toEqual([
+      "dated-later.kif",
+      "third.kif",
+      "second.kif",
+      "first.kif",
+      "undated.kif",
+    ]);
+  });
+
   it("updates only strategy fields during a backfill", () => {
     const metadata = makeMetadata("backfill.kif");
-    upsertKifuFile(metadata, [{ sfen_hash: 100n, sfen: "pos1", ply: 0 }]);
+    upsertKifuFile(metadata, [{ sfen: "pos1", ply: 0 }]);
     backfillKifuFileMetadata(
       {
         ...metadata,
@@ -233,30 +415,59 @@ describe("server/database/kifu_index", () => {
     );
 
     expect(searchKifu({ strategy: "角換わり" })).toHaveLength(1);
-    expect(searchKifu({ sfenHash: 100n, sfen: "pos1" })).toHaveLength(1);
+    expect(searchKifu({ sfen: "pos1" })).toHaveLength(1);
   });
 
   it("keeps the first registered occurrence when the same position appears multiple times", () => {
     const positions = [
-      { sfen_hash: 100n, sfen: "pos1", ply: 0 },
-      { sfen_hash: 200n, sfen: "shared", ply: 10 },
-      { sfen_hash: 300n, sfen: "pos3", ply: 15 },
-      { sfen_hash: 200n, sfen: "shared", ply: 2 },
-      { sfen_hash: 200n, sfen: "shared", ply: 50 },
+      { sfen: "pos1", ply: 0 },
+      { sfen: "shared", ply: 10 },
+      { sfen: "pos3", ply: 15 },
+      { sfen: "shared", ply: 2 },
+      { sfen: "shared", ply: 50 },
     ];
 
     upsertKifuFile(makeMetadata("test1.kif"), positions);
 
-    const results = searchKifu({ sfenHash: 200n, sfen: "shared" });
+    const results = searchKifu({ sfen: "shared" });
     expect(results.length).toBe(1);
     expect(results[0].matched_ply).toBe(10);
   });
 
-  it("preserves unique position matches and ordering with pagination and hash collisions", () => {
+  it("reuses shared positions and links newly inserted positions", () => {
+    upsertKifuFile(makeMetadata("first.kif"), [
+      { sfen: "shared", ply: 4, next_move: "☗７六歩" },
+      { sfen: "unique-first", ply: 6 },
+    ]);
+    upsertKifuFile(makeMetadata("second.kif"), [
+      { sfen: "shared", ply: 2, next_move: "☗２六歩" },
+      { sfen: "unique-second", ply: 8 },
+    ]);
+
+    expect(getPositionCount()).toBe(3);
+    expect(searchKifu({ sfen: "shared" })).toMatchObject([
+      { file_path: "second.kif", matched_ply: 2, next_move: "☗２六歩" },
+      { file_path: "first.kif", matched_ply: 4, next_move: "☗７六歩" },
+    ]);
+    expect(searchKifu({ sfen: "unique-first" })).toMatchObject([
+      { file_path: "first.kif", matched_ply: 6 },
+    ]);
+    expect(searchKifu({ sfen: "unique-second" })).toMatchObject([
+      { file_path: "second.kif", matched_ply: 8 },
+    ]);
+
+    deleteKifuFile("first.kif");
+    expect(getPositionCount()).toBe(2);
+    expect(searchKifu({ sfen: "shared" })).toMatchObject([{ file_path: "second.kif" }]);
+    expect(searchKifu({ sfen: "unique-first" })).toEqual([]);
+    expect(searchKifu({ sfen: "unique-second" })).toMatchObject([{ file_path: "second.kif" }]);
+  });
+
+  it("preserves unique position matches and ordering with pagination", () => {
     const positions = [
-      { sfen_hash: 200n, sfen: "shared", ply: 10, next_move: "☗２五歩" },
-      { sfen_hash: 200n, sfen: "shared", ply: 2, next_move: "☗５六歩" },
-      { sfen_hash: 200n, sfen: "different", ply: 20 },
+      { sfen: "shared", ply: 10, next_move: "☗２五歩" },
+      { sfen: "shared", ply: 2, next_move: "☗５六歩" },
+      { sfen: "different", ply: 20 },
     ];
     for (const [filePath, startDate] of [
       ["older.kif", "2024/05/01"],
@@ -265,9 +476,9 @@ describe("server/database/kifu_index", () => {
     ]) {
       upsertKifuFile({ ...makeMetadata(filePath), start_date: startDate }, positions);
     }
-    upsertKifuFile(makeMetadata("collision.kif"), [{ sfen_hash: 200n, sfen: "other", ply: 0 }]);
+    upsertKifuFile(makeMetadata("unrelated.kif"), [{ sfen: "other", ply: 0 }]);
 
-    const query = { sfenHash: 200n, sfen: "shared" };
+    const query = { sfen: "shared" };
     const paths = ["latest.kif", "newer.kif", "older.kif"];
     const results = searchKifu(query);
     expect(results.map((row) => row.file_path)).toEqual(paths);
@@ -284,9 +495,9 @@ describe("server/database/kifu_index", () => {
   });
 
   it("keeps variation-only matches in position search but excludes them from precedents", () => {
-    const query = { sfenHash: 200n, sfen: "variation" };
+    const query = { sfen: "variation" };
     upsertKifuFile({ ...makeMetadata("variation.kif"), outcome: "whiteWin" }, [
-      { sfen_hash: 200n, sfen: "variation", ply: 4, next_move: "☗５六歩", is_variation: true },
+      { sfen: "variation", ply: 4, next_move: "☗５六歩", is_variation: true },
     ]);
 
     expect(searchKifu(query)).toMatchObject([
@@ -301,8 +512,8 @@ describe("server/database/kifu_index", () => {
   });
 
   it("aggregates all precedents but only returns the first 100 representative matches", () => {
-    const query = { sfenHash: 200n, sfen: "shared" };
-    const position = { sfen_hash: 200n, sfen: "shared", ply: 10, next_move: "☗２五歩" };
+    const query = { sfen: "shared" };
+    const position = { sfen: "shared", ply: 10, next_move: "☗２五歩" };
     for (let i = 0; i < 100; i++) {
       upsertKifuFile({ ...makeMetadata(`${i}.kif`), outcome: "blackWin" }, [
         position,
@@ -315,7 +526,7 @@ describe("server/database/kifu_index", () => {
     upsertKifuFile({ ...makeMetadata("old.kif"), start_date: undefined }, [
       { ...position, next_move: undefined },
     ]);
-    upsertKifuFile(makeMetadata("collision.kif"), [{ ...position, sfen: "other" }]);
+    upsertKifuFile(makeMetadata("unrelated.kif"), [{ ...position, sfen: "other" }]);
 
     const response = getKifuPrecedents(query);
     expect(decodeKifuPrecedents(response)).toEqual(response);
@@ -348,7 +559,7 @@ describe("server/database/kifu_index", () => {
   });
 
   it("distinguishes empty precedents from an unavailable index", () => {
-    const query = { sfen: "missing", sfenHash: 0n };
+    const query = { sfen: "missing" };
     expect(decodeKifuPrecedents(getKifuPrecedents(query))).toMatchObject({
       total: 0,
       results: [],
@@ -368,8 +579,8 @@ describe("server/database/kifu_index", () => {
 
   it("should not include matched_ply when searching by keyword only", () => {
     const positions = [
-      { sfen_hash: 100n, sfen: "pos1", ply: 0 },
-      { sfen_hash: 200n, sfen: "pos2", ply: 5 },
+      { sfen: "pos1", ply: 0 },
+      { sfen: "pos2", ply: 5 },
     ];
 
     upsertKifuFile(makeMetadata("test1.kif"), positions);
@@ -382,31 +593,31 @@ describe("server/database/kifu_index", () => {
 
   it("should return matched_ply with combined position and keyword search", () => {
     const positions = [
-      { sfen_hash: 100n, sfen: "pos1", ply: 0 },
-      { sfen_hash: 200n, sfen: "pos2", ply: 7 },
+      { sfen: "pos1", ply: 0 },
+      { sfen: "pos2", ply: 7 },
     ];
 
     upsertKifuFile(makeMetadata("test1.kif"), positions);
 
-    const results = searchKifu({ sfenHash: 200n, sfen: "pos2", keyword: "Player A" });
+    const results = searchKifu({ sfen: "pos2", keyword: "Player A" });
     expect(results.length).toBe(1);
     expect(results[0].matched_ply).toBe(7);
   });
 
   it("should return correct matched_ply for multiple kifu files", () => {
     const positions1 = [
-      { sfen_hash: 100n, sfen: "pos1", ply: 0 },
-      { sfen_hash: 200n, sfen: "shared", ply: 12 },
+      { sfen: "pos1", ply: 0 },
+      { sfen: "shared", ply: 12 },
     ];
     const positions2 = [
-      { sfen_hash: 100n, sfen: "pos1", ply: 0 },
-      { sfen_hash: 200n, sfen: "shared", ply: 25 },
+      { sfen: "pos1", ply: 0 },
+      { sfen: "shared", ply: 25 },
     ];
 
     upsertKifuFile(makeMetadata("test1.kif"), positions1);
     upsertKifuFile(makeMetadata("test2.kif"), positions2);
 
-    const results = searchKifu({ sfenHash: 200n, sfen: "shared" });
+    const results = searchKifu({ sfen: "shared" });
     expect(results.length).toBe(2);
 
     const file1 = results.find((r) => r.file_path === "test1.kif");
@@ -416,7 +627,7 @@ describe("server/database/kifu_index", () => {
   });
 
   it("uses the same combined filters and ordering for search, count, and file paths", () => {
-    const matchingPosition = { sfen_hash: 200n, sfen: "shared", ply: 7 };
+    const matchingPosition = { sfen: "shared", ply: 7 };
     const matchingMetadata = {
       ...makeMetadata("matching.kif"),
       black_name: "Sato",
@@ -451,11 +662,10 @@ describe("server/database/kifu_index", () => {
       [matchingPosition],
     );
     upsertKifuFile({ ...matchingMetadata, file_path: "wrong-position.kif" }, [
-      { sfen_hash: 300n, sfen: "other", ply: 2 },
+      { sfen: "other", ply: 2 },
     ]);
 
     const params = {
-      sfenHash: 200n,
       sfen: "shared",
       keyword: "Championship Final",
       player1: "Sato",
@@ -515,16 +725,16 @@ describe("server/database/kifu_index", () => {
             event: "Ranked",
           },
           [
-            { sfen_hash: 100n, sfen: "shared", ply: 0, next_move: "☗７六歩" },
-            { sfen_hash: 100n, sfen: "shared", ply: 4, next_move: "☗２六歩" },
+            { sfen: "shared", ply: 0, next_move: "☗７六歩" },
+            { sfen: "shared", ply: 4, next_move: "☗２六歩" },
           ],
         );
       }
-      upsertKifuFile(makeMetadata("outside.kif"), [{ sfen_hash: 100n, sfen: "shared", ply: 0 }]);
+      upsertKifuFile(makeMetadata("outside.kif"), [{ sfen: "shared", ply: 0 }]);
 
       const statistics = getKifuSearchStatistics({
         keyword: "Ranked",
-        ...(isPositionSearch ? { sfenHash: 100n, sfen: "shared" } : {}),
+        ...(isPositionSearch ? { sfen: "shared" } : {}),
         limit: 1,
         offset: 100,
       });
@@ -613,13 +823,12 @@ describe("server/database/kifu_index", () => {
       strategy: "角換わり" as const,
     };
     const positions = [
-      { sfen_hash: 100n, sfen: "shared", ply: 4 },
-      { sfen_hash: 100n, sfen: "shared", ply: 8 },
+      { sfen: "shared", ply: 4 },
+      { sfen: "shared", ply: 8 },
     ];
     upsertKifuFile(metadata, positions);
     upsertKifuFile({ ...metadata, file_path: "other.kif", white_name: "Other" }, positions);
     const query = {
-      sfenHash: 100n,
       sfen: "shared",
       keyword: "Final",
       player1: "Player A",
@@ -637,23 +846,19 @@ describe("server/database/kifu_index", () => {
 
   it("aggregates the representative next move per file for position search", () => {
     upsertKifuFile(makeMetadata("mainline.kif"), [
-      { sfen_hash: 100n, sfen: "shared", ply: 4, next_move: "☗２五歩" },
+      { sfen: "shared", ply: 4, next_move: "☗２五歩" },
       // A repeated position does not add another next move for the same file.
-      { sfen_hash: 100n, sfen: "shared", ply: 8, next_move: "☗２四歩" },
+      { sfen: "shared", ply: 8, next_move: "☗２四歩" },
     ]);
     // Variation representatives are counted by move only.
     upsertKifuFile(makeMetadata("variation.kif"), [
-      { sfen_hash: 100n, sfen: "shared", ply: 2, next_move: "☗２五歩", is_variation: true },
+      { sfen: "shared", ply: 2, next_move: "☗２五歩", is_variation: true },
     ]);
-    upsertKifuFile(makeMetadata("finished.kif"), [
-      { sfen_hash: 100n, sfen: "shared", ply: 6, next_move: "" },
-    ]);
-    upsertKifuFile(makeMetadata("unavailable.kif"), [{ sfen_hash: 100n, sfen: "shared", ply: 1 }]);
-    upsertKifuFile(makeMetadata("other.kif"), [
-      { sfen_hash: 200n, sfen: "other", ply: 3, next_move: "☗５六歩" },
-    ]);
+    upsertKifuFile(makeMetadata("finished.kif"), [{ sfen: "shared", ply: 6, next_move: "" }]);
+    upsertKifuFile(makeMetadata("unavailable.kif"), [{ sfen: "shared", ply: 1 }]);
+    upsertKifuFile(makeMetadata("other.kif"), [{ sfen: "other", ply: 3, next_move: "☗５六歩" }]);
 
-    const statistics = getKifuSearchStatistics({ sfenHash: 100n, sfen: "shared" });
+    const statistics = getKifuSearchStatistics({ sfen: "shared" });
     expect(statistics.total).toBe(4);
     expect(statistics.nextMoves).toEqual([
       { move: "☗２五歩", count: 2 },
@@ -662,9 +867,7 @@ describe("server/database/kifu_index", () => {
     ]);
     expect(statistics.nextMoves?.reduce((sum, row) => sum + row.count, 0)).toBe(statistics.total);
     expect(getKifuSearchStatistics({}).nextMoves).toBeUndefined();
-    expect(
-      getKifuSearchStatistics({ sfenHash: 100n, sfen: "missing", keyword: "mainline" }),
-    ).toMatchObject({
+    expect(getKifuSearchStatistics({ sfen: "missing", keyword: "mainline" })).toMatchObject({
       total: 0,
       strategies: [],
       players: [],
@@ -674,7 +877,7 @@ describe("server/database/kifu_index", () => {
   });
 
   it("aggregates outcomes for all matching files, including those not indexed yet", () => {
-    const position = { sfen_hash: 100n, sfen: "shared", ply: 5 };
+    const position = { sfen: "shared", ply: 5 };
     for (const outcome of ["blackWin", "whiteWin", "draw", "none", null] as const) {
       const file = makeMetadata(`matching-${outcome}.kif`);
       upsertKifuFile({ ...file, outcome }, [position, { ...position, ply: 8 }]);
@@ -683,7 +886,7 @@ describe("server/database/kifu_index", () => {
       { ...position, sfen: "other" },
     ]);
 
-    for (const query of [{ sfenHash: 100n, sfen: "shared" }, { keyword: "matching" }]) {
+    for (const query of [{ sfen: "shared" }, { keyword: "matching" }]) {
       expect(searchKifu(query).map((file) => file.outcome)).toEqual([
         null,
         "none",
@@ -726,8 +929,8 @@ describe("server/database/kifu_index", () => {
 
   it("applies each outcome filter to results, counts, statistics and file paths", () => {
     const outcomes = ["blackWin", "whiteWin", "draw", "none"] as const;
-    const position = { sfenHash: 100n, sfen: "shared" };
-    const positions = [{ sfen_hash: 100n, sfen: "shared", ply: 5 }];
+    const position = { sfen: "shared" };
+    const positions = [{ sfen: "shared", ply: 5 }];
     for (const outcome of [...outcomes, null]) {
       upsertKifuFile({ ...makeMetadata(`matching-${outcome}.kif`), outcome }, positions);
     }
@@ -764,11 +967,12 @@ describe("server/database/kifu_index", () => {
         strategy_raw: "角換わり",
         strategy_index_version: 1,
       },
-      [{ sfen_hash: 100n, sfen: "shared", ply: 4 }],
+      [{ sfen: "shared", ply: 4 }],
     );
     closeDatabase();
     const legacy = new DatabaseSync(path.join(testDataDir, "kifu_index.db"));
     legacy.exec(`
+      DROP INDEX idx_kifu_positions_lookup;
       ALTER TABLE kifu_files DROP COLUMN position_index_version;
       ALTER TABLE kifu_files DROP COLUMN outcome;
       ALTER TABLE kifu_positions DROP COLUMN next_move;
@@ -782,20 +986,17 @@ describe("server/database/kifu_index", () => {
       strategy_index_version: 1,
       position_index_version: 0,
     });
-    expect(searchKifu({ sfenHash: 100n, sfen: "shared" })[0].next_move).toBeNull();
-    upsertKifuFile(makeMetadata("ending.kif"), [
-      { sfen_hash: 100n, sfen: "shared", ply: 4, next_move: "" },
-    ]);
+    expect(searchKifu({ sfen: "shared" })[0].next_move).toBeNull();
+    upsertKifuFile(makeMetadata("ending.kif"), [{ sfen: "shared", ply: 4, next_move: "" }]);
     expect(
-      searchKifu({ sfenHash: 100n, sfen: "shared" }).find((row) => row.file_path === "ending.kif")
-        ?.next_move,
+      searchKifu({ sfen: "shared" }).find((row) => row.file_path === "ending.kif")?.next_move,
     ).toBe("");
   });
 
   it("migrates version two without rebuilding the index or sweeping legacy orphans", () => {
     upsertKifuFile(
       { ...makeMetadata("kept.kif"), strategy_index_version: 1, position_index_version: 1 },
-      [{ sfen_hash: 100n, sfen: "linked", ply: 2, next_move: "☗７六歩" }],
+      [{ sfen: "linked", ply: 2, next_move: "☗７六歩" }],
     );
     const before = getKifuFileByPath("kept.kif");
     closeDatabase();
@@ -803,52 +1004,46 @@ describe("server/database/kifu_index", () => {
     try {
       legacy.exec(`
         ALTER TABLE kifu_files DROP COLUMN outcome;
-        INSERT INTO positions (sfen_hash, sfen) VALUES (999, 'orphan');
+        INSERT INTO positions (sfen) VALUES ('orphan');
         PRAGMA user_version = 2;
       `);
       initDatabase(testDataDir);
-      expect(legacy.prepare("PRAGMA user_version").get()).toEqual({ user_version: 3 });
+      expect(legacy.prepare("PRAGMA user_version").get()).toEqual({ user_version: 4 });
     } finally {
       legacy.close();
     }
     expect(getPositionCount()).toBe(2);
     expect(getKifuFileByPath("kept.kif")).toEqual(before);
     expect(searchKifu({ keyword: "kept" })[0]?.outcome).toBeNull();
-    expect(searchKifu({ sfenHash: 100n, sfen: "linked" })[0]?.next_move).toBe("☗７六歩");
+    expect(searchKifu({ sfen: "linked" })[0]?.next_move).toBe("☗７六歩");
 
-    const orphanQuery = { sfenHash: 999n, sfen: "orphan" };
+    const orphanQuery = { sfen: "orphan" };
     expect(searchKifu(orphanQuery)).toEqual([]);
     expect(getKifuSearchCount(orphanQuery)).toBe(0);
     expect(getKifuSearchStatistics(orphanQuery)).toMatchObject({ total: 0, nextMoves: [] });
   });
 
   it("removes only positions orphaned by an upsert", () => {
-    const sharedPosition = { sfen_hash: 100n, sfen: "shared", ply: 0 };
-    upsertKifuFile(makeMetadata("test1.kif"), [
-      sharedPosition,
-      { sfen_hash: 200n, sfen: "obsolete", ply: 1 },
-    ]);
+    const sharedPosition = { sfen: "shared", ply: 0 };
+    upsertKifuFile(makeMetadata("test1.kif"), [sharedPosition, { sfen: "obsolete", ply: 1 }]);
     upsertKifuFile(makeMetadata("test2.kif"), [sharedPosition]);
 
-    upsertKifuFile(makeMetadata("test1.kif"), [{ sfen_hash: 300n, sfen: "replacement", ply: 0 }]);
+    upsertKifuFile(makeMetadata("test1.kif"), [{ sfen: "replacement", ply: 0 }]);
 
     expect(getPositionCount()).toBe(2);
-    expect(searchKifu({ sfenHash: 100n, sfen: "shared" })).toHaveLength(1);
-    expect(searchKifu({ sfenHash: 200n, sfen: "obsolete" })).toHaveLength(0);
+    expect(searchKifu({ sfen: "shared" })).toHaveLength(1);
+    expect(searchKifu({ sfen: "obsolete" })).toHaveLength(0);
   });
 
   it("removes only positions orphaned by a file deletion", () => {
-    const sharedPosition = { sfen_hash: 100n, sfen: "shared", ply: 0 };
-    upsertKifuFile(makeMetadata("test1.kif"), [
-      sharedPosition,
-      { sfen_hash: 200n, sfen: "unique", ply: 1 },
-    ]);
+    const sharedPosition = { sfen: "shared", ply: 0 };
+    upsertKifuFile(makeMetadata("test1.kif"), [sharedPosition, { sfen: "unique", ply: 1 }]);
     upsertKifuFile(makeMetadata("test2.kif"), [sharedPosition]);
 
     deleteKifuFile("test1.kif");
 
     expect(getPositionCount()).toBe(1);
-    expect(searchKifu({ sfenHash: 100n, sfen: "shared" })).toHaveLength(1);
+    expect(searchKifu({ sfen: "shared" })).toHaveLength(1);
 
     deleteKifuFile("test2.kif");
 
@@ -856,7 +1051,7 @@ describe("server/database/kifu_index", () => {
   });
 
   it("rolls back a file deletion when position cleanup fails", () => {
-    upsertKifuFile(makeMetadata("test1.kif"), [{ sfen_hash: 100n, sfen: "unique", ply: 0 }]);
+    upsertKifuFile(makeMetadata("test1.kif"), [{ sfen: "unique", ply: 0 }]);
     const testDb = new DatabaseSync(path.join(testDataDir, "kifu_index.db"));
     try {
       testDb.exec(`
@@ -873,6 +1068,6 @@ describe("server/database/kifu_index", () => {
     expect(() => deleteKifuFile("test1.kif")).toThrow("blocked position delete");
 
     expect(getKifuFileByPath("test1.kif")).toBeDefined();
-    expect(searchKifu({ sfenHash: 100n, sfen: "unique" })).toHaveLength(1);
+    expect(searchKifu({ sfen: "unique" })).toHaveLength(1);
   });
 });

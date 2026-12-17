@@ -13,7 +13,6 @@ import {
 } from "tsshogi";
 import { detectRecordFileFormatByPath, importRecordWithTextFromBuffer } from "@/common/file/record";
 import { normalizeSfen } from "@/common/usi/sfen";
-import { hashPosition } from "@/server/book/apery_zobrist";
 import {
   KifuFileMetadata,
   KifuPositionData,
@@ -58,7 +57,6 @@ function parseIndexedPosition(sfen: string) {
     return {
       position,
       sfen: normalizeSfen(position.sfen),
-      hash: BigInt.asIntN(64, hashPosition(position)),
     };
   } catch (error) {
     console.warn("Failed to parse kifu index position:", error);
@@ -176,7 +174,6 @@ export function buildKifuPositions(first: ImmutableNode): KifuPositionData[] {
     if (!indexed) continue;
     positions.push({
       sfen: indexed.sfen,
-      sfen_hash: indexed.hash,
       ply: node.ply,
       next_move: !node.next
         ? ""

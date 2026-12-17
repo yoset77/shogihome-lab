@@ -3,6 +3,7 @@ import {
   MAX_KIFU_KEYWORDS,
   MAX_KIFU_KEYWORD_WORD_LENGTH,
   MAX_KIFU_SEARCH_LIMIT,
+  normalizeKifuSearchDateInputs,
   readKifuSearchQuery,
   validateKifuSearchPagination,
 } from "@/common/file/kifu_search";
@@ -28,6 +29,16 @@ export const invalidKifuSearchQueries = [
   { outcome: "unindexed" },
   { outcome: null },
   { outcome: ["blackWin", "whiteWin"] },
+  { startDate: "2024/1" },
+  { startDate: "2024/00" },
+  { startDate: "2024/13" },
+  { startDate: "2024/01/00" },
+  { startDate: "2024/02/30" },
+  { startDate: "2023/02/29" },
+  { startDate: "2024-01" },
+  { startDate: "202%" },
+  { startDate: "0000" },
+  { startDate: " 2024" },
 ];
 
 describe("shared record search validation", () => {
@@ -56,6 +67,34 @@ describe("shared record search validation", () => {
     expect(
       readKifuSearchQuery({ keyword: "x".repeat(MAX_KIFU_KEYWORD_WORD_LENGTH) }).keyword,
     ).toHaveLength(MAX_KIFU_KEYWORD_WORD_LENGTH);
+  });
+
+  it.each(["0001", "1999/12", "2024", "2024/02", "2024/02/29", "9999/12/31"])(
+    "accepts valid start dates: %s",
+    (startDate) => {
+      expect(readKifuSearchQuery({ startDate })).toEqual({ startDate });
+    },
+  );
+
+  it("normalizes dialog year and month inputs", () => {
+    expect(normalizeKifuSearchDateInputs("", "")).toBeUndefined();
+    expect(normalizeKifuSearchDateInputs(" 2024 ", " ")).toBe("2024");
+    expect(normalizeKifuSearchDateInputs("2024", "12")).toBe("2024/12");
+    expect(normalizeKifuSearchDateInputs("1999", "01")).toBe("1999/01");
+  });
+
+  it.each([
+    ["", "1"],
+    ["24", ""],
+    ["0000", ""],
+    ["2024", "1"],
+    ["2024", "0"],
+    ["2024", "13"],
+    ["2024", "1x"],
+    ["2024", "001"],
+    ["abcd", ""],
+  ])("rejects invalid dialog date inputs: %j", (year, month) => {
+    expect(() => normalizeKifuSearchDateInputs(year, month)).toThrow();
   });
 
   it("omits an empty outcome filter", () => {

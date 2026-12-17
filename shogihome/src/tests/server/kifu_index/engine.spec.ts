@@ -218,14 +218,14 @@ describe("server/kifu_index/engine", () => {
     expect(ply5[0].next_move).toBe("投了");
     expect(ply5[1].next_move).toBe("");
     upsertKifuFile(result.metadata, result.positions);
-    expect(searchKifu({ sfenHash: matches[0].sfen_hash, sfen: matches[0].sfen })).toEqual([
+    expect(searchKifu({ sfen: matches[0].sfen })).toEqual([
       expect.objectContaining({
         matched_ply: 4,
         next_move: "☗２五歩",
         matched_is_variation: false,
       }),
     ]);
-    expect(searchKifu({ sfenHash: ply5[1].sfen_hash, sfen: ply5[1].sfen })[0]).toMatchObject({
+    expect(searchKifu({ sfen: ply5[1].sfen })[0]).toMatchObject({
       next_move: "",
       matched_is_variation: true,
     });
@@ -260,9 +260,9 @@ describe("server/kifu_index/engine", () => {
     if (!parsed) throw new Error("Failed to parse fixture");
     upsertKifuFile(
       { ...parsed.metadata, position_index_version: 0 },
-      parsed.positions.map((row) => ({ sfen_hash: row.sfen_hash, sfen: row.sfen, ply: row.ply })),
+      parsed.positions.map((row) => ({ sfen: row.sfen, ply: row.ply })),
     );
-    const query = { sfenHash: parsed.positions[0].sfen_hash, sfen: parsed.positions[0].sfen };
+    const query = { sfen: parsed.positions[0].sfen };
     expect(searchKifu(query)[0].next_move).toBeNull();
     await syncKifuDirectory(tempDir);
     expect(searchKifu(query)[0].next_move).toBe("☗７六歩");
@@ -302,7 +302,6 @@ describe("server/kifu_index/engine", () => {
     // Search for 7g7f 3c3d position
     const targetPos = result.positions[2]; // ply 2
     const searchResult = searchKifu({
-      sfenHash: targetPos.sfen_hash,
       sfen: targetPos.sfen,
     });
 
