@@ -47,21 +47,28 @@ function normalizeDate(dateStr?: string): string | undefined {
   return undefined;
 }
 
-function parseIndexedPosition(sfen: string) {
+function isValidPositionSfen(sfen: string): boolean {
   try {
-    const position = Position.newBySFEN(sfen);
-    if (!position) {
-      console.warn("Invalid SFEN string:", sfen);
-      return null;
-    }
-    return {
-      position,
-      sfen: normalizeSfen(position.sfen),
-    };
+    if (Position.isValidSFEN(sfen)) return true;
   } catch (error) {
     console.warn("Failed to parse kifu index position:", error);
-    return null;
+    return false;
   }
+  console.warn("Invalid SFEN string:", sfen);
+  return false;
+}
+
+function formatKifuNextMove(node: ImmutableNode): string {
+  const next = node.next;
+  if (!next) return "";
+  if (!(next.move instanceof Move)) return formatSpecialMove(next.move, node.nextColor);
+  // Reuse the Japanese notation computed while importing the record. Rebuild
+  // repeated destinations without "同" so the continuation includes its square.
+  if (!(node.move instanceof Move) || !node.move.to.equals(next.move.to)) {
+    return next.displayText;
+  }
+  const position = Position.newBySFEN(node.sfen);
+  return position ? formatMove(position, next.move) : "";
 }
 
 function classifyKifuStrategy(record: ImmutableRecord, relativePath: string) {
@@ -170,16 +177,11 @@ export async function parseKifuFile(
 export function buildKifuPositions(first: ImmutableNode): KifuPositionData[] {
   const positions: KifuPositionData[] = [];
   for (const { node, isVariation } of iterateKifuNodes(first)) {
-    const indexed = parseIndexedPosition(node.sfen);
-    if (!indexed) continue;
+    if (!isValidPositionSfen(node.sfen)) continue;
     positions.push({
-      sfen: indexed.sfen,
+      sfen: normalizeSfen(node.sfen),
       ply: node.ply,
-      next_move: !node.next
-        ? ""
-        : node.next.move instanceof Move
-          ? formatMove(indexed.position, node.next.move)
-          : formatSpecialMove(node.next.move, node.nextColor),
+      next_move: formatKifuNextMove(node),
       is_variation: isVariation,
     });
   }
