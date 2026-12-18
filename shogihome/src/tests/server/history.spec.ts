@@ -1,9 +1,8 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { spawn, ChildProcess } from "child_process";
 import path from "path";
 import http from "http";
 import fs from "fs";
-import { killTree } from "./helpers/process";
+import { spawnTestServer } from "./helpers/process";
 import {
   RecordFileHistory,
   RecordFileHistoryEntry,
@@ -14,37 +13,21 @@ import {
 
 const SERVER_PORT = 8100 + Math.floor(Math.random() * 1000);
 const SERVER_URL = `http://localhost:${SERVER_PORT}`;
-const TEST_DATA_DIR = path.resolve(__dirname, "../../../test-data-history");
 
 describe("API: /api/history (Backup & History)", () => {
-  let serverProcess: ChildProcess;
+  let server: ReturnType<typeof spawnTestServer>;
   let serverReady = false;
 
   beforeAll(async () => {
-    if (fs.existsSync(TEST_DATA_DIR)) {
-      fs.rmSync(TEST_DATA_DIR, { recursive: true, force: true });
-    }
-    fs.mkdirSync(TEST_DATA_DIR, { recursive: true });
-
-    const serverPath = path.resolve(__dirname, "../../../server.ts");
-    serverProcess = spawn("npx", ["tsx", serverPath], {
-      env: {
-        ...process.env,
-        PORT: SERVER_PORT.toString(),
-        BIND_ADDRESS: "0.0.0.0",
-        // We can't easily override getUserDataPath() via env,
-        // but server.ts uses process.cwd() / data by default.
-        // For testing, we'll just let it run and clean up if needed,
-        // or rely on the fact that server.ts is running in its own process.
-        WRAPPER_ACCESS_TOKEN: "",
-      },
-      stdio: "pipe",
-      shell: true,
-      detached: process.platform !== "win32",
+    server = spawnTestServer({
+      PORT: SERVER_PORT.toString(),
+      BIND_ADDRESS: "0.0.0.0",
+      WRAPPER_ACCESS_TOKEN: "",
     });
 
     await new Promise<void>((resolve, reject) => {
-      serverProcess.stdout?.on("data", (data) => {
+      server.child.once("error", reject);
+      server.child.stdout.on("data", (data) => {
         if (data.toString().includes(`Server is listening on 0.0.0.0:${SERVER_PORT}`)) {
           serverReady = true;
           resolve();
@@ -56,14 +39,7 @@ describe("API: /api/history (Backup & History)", () => {
     });
   }, 35000);
 
-  afterAll(() => {
-    if (serverProcess) {
-      killTree(serverProcess);
-    }
-    if (fs.existsSync(TEST_DATA_DIR)) {
-      fs.rmSync(TEST_DATA_DIR, { recursive: true, force: true });
-    }
-  });
+  afterAll(() => server?.stop());
 
   const request = <T>(
     method: string,
@@ -112,7 +88,7 @@ describe("API: /api/history (Backup & History)", () => {
   it("should initially return an empty history", async () => {
     const { status, data } = await request<RecordFileHistory>("GET", "/api/history");
     expect(status).toBe(200);
-    expect(data.entries).toBeInstanceOf(Array);
+    expect(data.entries).toHaveLength(0);
   });
 
   it("should add a file to history via /api/history/add", async () => {
@@ -123,6 +99,9 @@ describe("API: /api/history (Backup & History)", () => {
       JSON.stringify({ path: testPath }),
     );
     expect(status).toBe(200);
+    expect(fs.existsSync(path.join(server.directory, "data", "record_file_history.json"))).toBe(
+      true,
+    );
 
     const { data } = await request<RecordFileHistory>("GET", "/api/history");
     const entry = data.entries.find(

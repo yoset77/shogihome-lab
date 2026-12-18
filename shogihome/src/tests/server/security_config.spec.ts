@@ -1,69 +1,47 @@
 import { describe, it, expect } from "vitest";
-import { spawn } from "child_process";
-import path from "path";
-import { killTree } from "./helpers/process";
-
-const SERVER_PATH = path.resolve(__dirname, "../../../server.ts");
+import { spawnTestServer } from "./helpers/process";
 
 describe("Server Security Configuration", () => {
   async function startServerWithEnv(env: Record<string, string>): Promise<string> {
-    return new Promise((resolve, reject) => {
-      const serverProcess = spawn("npx", ["tsx", SERVER_PATH], {
-        env: {
-          ...process.env,
-          PORT: (8200 + Math.floor(Math.random() * 1000)).toString(),
-          BIND_ADDRESS: "127.0.0.1",
-          REMOTE_ENGINE_PORT: "4082",
-          ...env,
-        },
-        stdio: "pipe",
-        shell: true,
-        detached: process.platform !== "win32",
-      });
+    const { child, stop } = spawnTestServer({
+      PORT: (8200 + Math.floor(Math.random() * 1000)).toString(),
+      BIND_ADDRESS: "127.0.0.1",
+      REMOTE_ENGINE_PORT: "4082",
+      ...env,
+    });
+    try {
+      return await new Promise<string>((resolve, reject) => {
+        let stdout = "";
+        let stderr = "";
+        const timer = setTimeout(() => {
+          reject(new Error(`Server start timeout. Output so far: ${stdout}${stderr}`));
+        }, 15000);
 
-      let output = "";
-      let resolved = false;
-
-      const timer = setTimeout(() => {
-        if (resolved) return;
-        resolved = true;
-        killTree(serverProcess);
-        reject(new Error("Server start timeout. Output so far: " + output));
-      }, 15000);
-
-      serverProcess.stdout?.on("data", (data) => {
-        const msg = data.toString();
-        output += msg;
-        if (msg.includes("Server is listening on")) {
-          if (!resolved) {
-            resolved = true;
+        child.stdout.on("data", (data) => {
+          stdout += data.toString();
+          if (stdout.includes("Server is listening on")) {
             clearTimeout(timer);
-            killTree(serverProcess);
-            resolve(output);
+            resolve(stdout);
           }
-        }
-      });
+        });
 
-      serverProcess.stderr?.on("data", (data) => {
-        output += data.toString();
-      });
-
-      serverProcess.on("error", (err) => {
-        if (!resolved) {
-          resolved = true;
+        child.stderr.on("data", (data) => {
+          stderr += data.toString();
+        });
+        child.once("error", (err) => {
           clearTimeout(timer);
           reject(err);
-        }
-      });
-
-      serverProcess.on("exit", (code) => {
-        if (!resolved) {
-          resolved = true;
+        });
+        child.once("exit", (code) => {
           clearTimeout(timer);
-          reject(new Error(`Server exited unexpectedly with code ${code}. Output: ${output}`));
-        }
+          reject(
+            new Error(`Server exited unexpectedly with code ${code}. Output: ${stdout}${stderr}`),
+          );
+        });
       });
-    });
+    } finally {
+      await stop();
+    }
   }
 
   it("should have trust proxy DISABLED by default", async () => {

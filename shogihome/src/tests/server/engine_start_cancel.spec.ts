@@ -1,9 +1,7 @@
 import WebSocket from "ws";
 import net from "net";
-import { spawn, ChildProcess } from "child_process";
-import path from "path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { killTree } from "./helpers/process";
+import { spawnTestServer } from "./helpers/process";
 
 const SERVER_PORT = 8200 + Math.floor(Math.random() * 1000);
 const WRAPPER_PORT = 10900 + Math.floor(Math.random() * 1000);
@@ -11,7 +9,7 @@ const SERVER_URL = `ws://localhost:${SERVER_PORT}`;
 const ACCESS_TOKEN = "test-access-token";
 
 describe("Server engine startup cancellation", () => {
-  let serverProcess: ChildProcess;
+  let server: ReturnType<typeof spawnTestServer> | undefined;
   let serverReady = false;
   let mockWrapperServer: net.Server;
   let ws: WebSocket | null = null;
@@ -28,30 +26,25 @@ describe("Server engine startup cancellation", () => {
       mockWrapperServer.listen(WRAPPER_PORT, () => resolve());
     });
 
-    const serverPath = path.resolve(__dirname, "../../../server.ts");
-    serverProcess = spawn("npx", ["tsx", serverPath], {
-      env: {
-        ...process.env,
-        PORT: SERVER_PORT.toString(),
-        BIND_ADDRESS: "0.0.0.0",
-        REMOTE_ENGINE_PORT: WRAPPER_PORT.toString(),
-        ALLOWED_ORIGINS: `http://localhost:${SERVER_PORT}`,
-        WRAPPER_ACCESS_TOKEN: ACCESS_TOKEN,
-      },
-      stdio: "pipe",
-      shell: true,
-      detached: process.platform !== "win32",
+    server = spawnTestServer({
+      PORT: SERVER_PORT.toString(),
+      BIND_ADDRESS: "0.0.0.0",
+      REMOTE_ENGINE_PORT: WRAPPER_PORT.toString(),
+      ALLOWED_ORIGINS: `http://localhost:${SERVER_PORT}`,
+      WRAPPER_ACCESS_TOKEN: ACCESS_TOKEN,
     });
+    const { child } = server;
 
     await new Promise<void>((resolve, reject) => {
-      serverProcess.stdout?.on("data", (data) => {
+      child.once("error", reject);
+      child.stdout.on("data", (data) => {
         const msg = data.toString();
         if (msg.includes(`Server is listening on 0.0.0.0:${SERVER_PORT}`)) {
           serverReady = true;
           resolve();
         }
       });
-      serverProcess.stderr?.on("data", (data) => {
+      child.stderr.on("data", (data) => {
         process.stderr.write(`[SERVER STDERR] ${data.toString()}`);
       });
       setTimeout(() => {
@@ -69,10 +62,8 @@ describe("Server engine startup cancellation", () => {
     }
   });
 
-  afterAll(() => {
-    if (serverProcess) {
-      killTree(serverProcess);
-    }
+  afterAll(async () => {
+    await server?.stop();
     if (mockWrapperServer) {
       mockWrapperServer.close();
     }

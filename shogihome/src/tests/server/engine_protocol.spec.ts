@@ -1,9 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from "vitest";
 import WebSocket from "ws";
 import net from "net";
-import { spawn, ChildProcess } from "child_process";
-import path from "path";
-import { killTree } from "./helpers/process";
+import { spawnTestServer } from "./helpers/process";
 import type { LanEngineInfo } from "@/common/engine/relay_protocol";
 
 const SERVER_PORT = 8100 + Math.floor(Math.random() * 1000);
@@ -11,7 +9,7 @@ const WRAPPER_PORT = 9990 + Math.floor(Math.random() * 1000);
 const SERVER_URL = `ws://localhost:${SERVER_PORT}`;
 
 describe("Server USI Protocol & Implicit Stop", () => {
-  let serverProcess: ChildProcess;
+  let server: ReturnType<typeof spawnTestServer> | undefined;
   let serverReady = false;
   let mockWrapperServer: net.Server;
   let ws: WebSocket | null = null;
@@ -53,23 +51,18 @@ describe("Server USI Protocol & Implicit Stop", () => {
       });
     });
 
-    const serverPath = path.resolve(__dirname, "../../../server.ts");
-    serverProcess = spawn("npx", ["tsx", serverPath], {
-      env: {
-        ...process.env,
-        PORT: SERVER_PORT.toString(),
-        BIND_ADDRESS: "0.0.0.0",
-        REMOTE_ENGINE_PORT: WRAPPER_PORT.toString(),
-        ALLOWED_ORIGINS: `http://localhost:${SERVER_PORT}`,
-        WRAPPER_ACCESS_TOKEN: "",
-      },
-      stdio: "pipe",
-      shell: true,
-      detached: process.platform !== "win32",
+    server = spawnTestServer({
+      PORT: SERVER_PORT.toString(),
+      BIND_ADDRESS: "0.0.0.0",
+      REMOTE_ENGINE_PORT: WRAPPER_PORT.toString(),
+      ALLOWED_ORIGINS: `http://localhost:${SERVER_PORT}`,
+      WRAPPER_ACCESS_TOKEN: "",
     });
+    const { child } = server;
 
     await new Promise<void>((resolve, reject) => {
-      serverProcess.stdout?.on("data", (data) => {
+      child.once("error", reject);
+      child.stdout.on("data", (data) => {
         const msg = data.toString();
         process.stdout.write(`[SERVER STDOUT] ${msg}`);
         if (msg.includes(`Server is listening on 0.0.0.0:${SERVER_PORT}`)) {
@@ -77,7 +70,7 @@ describe("Server USI Protocol & Implicit Stop", () => {
           resolve();
         }
       });
-      serverProcess.stderr?.on("data", (data) => {
+      child.stderr.on("data", (data) => {
         process.stderr.write(`[SERVER STDERR] ${data.toString()}`);
       });
       setTimeout(() => {
@@ -93,10 +86,8 @@ describe("Server USI Protocol & Implicit Stop", () => {
     }
   });
 
-  afterAll(() => {
-    if (serverProcess) {
-      killTree(serverProcess);
-    }
+  afterAll(async () => {
+    await server?.stop();
     if (mockWrapperServer) {
       for (const socket of activeSockets) {
         socket.destroy();
