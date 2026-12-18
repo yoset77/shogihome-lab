@@ -1,35 +1,27 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { spawn, ChildProcess } from "child_process";
-import path from "path";
 import http from "http";
-import { killTree } from "./helpers/process";
+import { spawnTestServer } from "./helpers/process";
 
 const SERVER_PORT = 8092 + Math.floor(Math.random() * 1000); // Avoid conflict
 const SERVER_URL = `http://localhost:${SERVER_PORT}`;
 
 describe("API: /api/fetch-remote", () => {
-  let serverProcess: ChildProcess;
+  let server: ReturnType<typeof spawnTestServer> | undefined;
   let serverReady = false;
 
   beforeAll(async () => {
-    // Start server.ts in a child process with specific ALLOWED_FETCH_DOMAINS
-    const serverPath = path.resolve(__dirname, "../../../server.ts");
-    serverProcess = spawn("npx", ["tsx", serverPath], {
-      env: {
-        ...process.env,
-        PORT: SERVER_PORT.toString(),
-        BIND_ADDRESS: "0.0.0.0",
-        ALLOWED_FETCH_DOMAINS: "example.com",
-        WRAPPER_ACCESS_TOKEN: "", // Disable auth for tests
-      },
-      stdio: "pipe",
-      shell: true,
-      detached: process.platform !== "win32",
+    server = spawnTestServer({
+      PORT: SERVER_PORT.toString(),
+      BIND_ADDRESS: "0.0.0.0",
+      ALLOWED_FETCH_DOMAINS: "example.com",
+      WRAPPER_ACCESS_TOKEN: "", // Disable auth for tests
     });
+    const { child } = server;
 
     // Wait for server to be ready
     await new Promise<void>((resolve, reject) => {
-      serverProcess.stdout?.on("data", (data) => {
+      child.once("error", reject);
+      child.stdout.on("data", (data) => {
         const msg = data.toString();
         if (msg.includes(`Server is listening on 0.0.0.0:${SERVER_PORT}`)) {
           serverReady = true;
@@ -37,7 +29,7 @@ describe("API: /api/fetch-remote", () => {
         }
       });
 
-      serverProcess.stderr?.on("data", (data) => {
+      child.stderr.on("data", (data) => {
         console.error("[Server Error]:", data.toString());
       });
 
@@ -47,11 +39,7 @@ describe("API: /api/fetch-remote", () => {
     });
   }, 30000);
 
-  afterAll(() => {
-    if (serverProcess) {
-      killTree(serverProcess);
-    }
-  });
+  afterAll(() => server?.stop());
 
   const fetchApi = (urlPath: string): Promise<{ status: number; data: string }> => {
     return new Promise((resolve, reject) => {

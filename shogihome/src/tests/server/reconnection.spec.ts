@@ -1,37 +1,28 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import WebSocket from "ws";
-import { spawn, ChildProcess } from "child_process";
-import path from "path";
 import readline from "readline";
-import { killTree } from "./helpers/process";
+import { spawnTestServer } from "./helpers/process";
 
 const SERVER_PORT = 8090 + Math.floor(Math.random() * 1000); // Avoid conflict
 const SERVER_URL = `ws://localhost:${SERVER_PORT}`;
 
 describe("Server Session Reconnection", () => {
-  let serverProcess: ChildProcess;
+  let server: ReturnType<typeof spawnTestServer> | undefined;
   let serverReady = false;
 
   beforeAll(async () => {
-    // Start server.ts in a child process
-    const serverPath = path.resolve(__dirname, "../../../server.ts");
-    serverProcess = spawn("npx", ["tsx", serverPath], {
-      env: {
-        ...process.env,
-        PORT: SERVER_PORT.toString(),
-        BIND_ADDRESS: "0.0.0.0",
-        REMOTE_ENGINE_PORT: "9999",
-        ALLOWED_ORIGINS: `http://localhost:${SERVER_PORT}`,
-        WRAPPER_ACCESS_TOKEN: "", // Disable auth for tests
-      }, // Dummy engine port
-      stdio: "pipe",
-      shell: true,
-      detached: process.platform !== "win32",
+    server = spawnTestServer({
+      PORT: SERVER_PORT.toString(),
+      BIND_ADDRESS: "0.0.0.0",
+      REMOTE_ENGINE_PORT: "9999", // Dummy engine port
+      ALLOWED_ORIGINS: `http://localhost:${SERVER_PORT}`,
+      WRAPPER_ACCESS_TOKEN: "", // Disable auth for tests
     });
+    const { child } = server;
 
     // Wait for server to be ready
     await new Promise<void>((resolve, reject) => {
-      const rl = readline.createInterface({ input: serverProcess.stdout! });
+      const rl = readline.createInterface({ input: child.stdout });
       rl.on("line", (line) => {
         // console.log("[Server]:", line); // Uncomment for debugging
         if (line.includes(`Server is listening on 0.0.0.0:${SERVER_PORT}`)) {
@@ -40,11 +31,11 @@ describe("Server Session Reconnection", () => {
         }
       });
 
-      serverProcess.on("error", (err) => {
+      child.once("error", (err) => {
         reject(err);
       });
 
-      serverProcess.stderr?.on("data", (data) => {
+      child.stderr.on("data", (data) => {
         console.error("[Server Error]:", data.toString());
       });
 
@@ -54,11 +45,7 @@ describe("Server Session Reconnection", () => {
     });
   }, 60000);
 
-  afterAll(() => {
-    if (serverProcess) {
-      killTree(serverProcess);
-    }
-  });
+  afterAll(() => server?.stop());
 
   it("should accept connection with sessionId", async () => {
     const sessionId = "test-session-1";
