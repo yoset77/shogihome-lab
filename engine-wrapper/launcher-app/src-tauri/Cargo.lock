@@ -3072,7 +3072,7 @@ version = "1.25.0"
 dependencies = [
  "libc",
  "process-wrap",
- "windows 0.62.2",
+ "windows 0.101.0",
 ]
 
 [[package]]
