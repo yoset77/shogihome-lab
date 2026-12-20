@@ -26,6 +26,24 @@ function buildBranchRecord(): Record {
   return record;
 }
 
+function buildMainRecord(): Record {
+  const record = new Record();
+  const firstMove = record.position.createMoveByUSI("7g7f");
+  const secondMove = record.position.createMoveByUSI("3c3d");
+  if (!firstMove || !secondMove) throw new Error("Failed to create test moves");
+  record.append(firstMove);
+  record.append(secondMove);
+  return record;
+}
+
+function buildVariationEndRecord(): Record {
+  const record = buildBranchRecord();
+  const thirdMove = record.position.createMoveByUSI("2g2f");
+  if (!thirdMove) throw new Error("Failed to create test moves");
+  record.append(thirdMove);
+  return record;
+}
+
 function mockListGeometry(itemTop = 220, height = 100) {
   vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(height);
   return vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
@@ -64,6 +82,83 @@ describe("RecordView", () => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     document.body.innerHTML = "";
+  });
+
+  it("auto-collapses the branch area on the main line without branches", () => {
+    const wrapper = shallowMount(RecordView, {
+      props: {
+        record: buildMainRecord(),
+        shortcutKeys,
+        autoCollapseBranchList: true,
+      },
+    });
+    expect(wrapper.find(".branch-list-area").exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  it("keeps the branch area on the main line without branches by default", () => {
+    const wrapper = shallowMount(RecordView, {
+      props: { record: buildMainRecord(), shortcutKeys },
+    });
+    expect(wrapper.find(".branch-list-area").exists()).toBe(true);
+    expect(wrapper.find(".branch-side-control").exists()).toBe(true);
+    wrapper.unmount();
+  });
+
+  it("shows branches and the back-to-main control while viewing branches", () => {
+    const wrapper = shallowMount(RecordView, {
+      props: {
+        record: buildBranchRecord(),
+        shortcutKeys,
+        operational: true,
+        autoCollapseBranchList: true,
+      },
+    });
+    const area = wrapper.get(".branch-list-area");
+    expect(area.classes()).not.toContain("back-only");
+    expect(wrapper.findAll(".branch-list .move-element")).toHaveLength(2);
+    expect(wrapper.find(".branch-side-control").exists()).toBe(true);
+    expect(wrapper.find(".branch-bottom-control").exists()).toBe(true);
+    wrapper.unmount();
+  });
+
+  it("shows only the back-to-main control in a variation without branches", async () => {
+    const wrapper = shallowMount(RecordView, {
+      props: {
+        record: buildVariationEndRecord(),
+        shortcutKeys,
+        operational: true,
+        backToMainBranchLabel: "Back to Main Branch",
+        autoCollapseBranchList: true,
+      },
+    });
+    const area = wrapper.get(".branch-list-area");
+    expect(area.classes()).toContain("back-only");
+    expect(wrapper.find(".branch-list").exists()).toBe(false);
+    expect(wrapper.find(".branch-side-control").exists()).toBe(false);
+    const button = wrapper.get(".branch-bottom-control");
+    expect(button.text()).toBe("Back to Main Branch");
+    await button.trigger("click");
+    expect(wrapper.emitted("backToMainBranch")).toHaveLength(1);
+    wrapper.unmount();
+  });
+
+  it("updates the visible branch area when the current record changes", async () => {
+    const wrapper = shallowMount(RecordView, {
+      props: {
+        record: buildMainRecord(),
+        shortcutKeys,
+        autoCollapseBranchList: true,
+      },
+    });
+    expect(wrapper.find(".branch-list-area").exists()).toBe(false);
+    await wrapper.setProps({ record: buildBranchRecord() });
+    expect(wrapper.find(".branch-list-area").exists()).toBe(true);
+    await wrapper.setProps({ record: buildVariationEndRecord() });
+    expect(wrapper.find(".branch-list-area").classes()).toContain("back-only");
+    await wrapper.setProps({ record: buildMainRecord() });
+    expect(wrapper.find(".branch-list-area").exists()).toBe(false);
+    wrapper.unmount();
   });
 
   it("allows read-only browsing while disabling branch reordering", async () => {

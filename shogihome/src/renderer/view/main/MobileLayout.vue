@@ -29,6 +29,7 @@
       :show-bottom-control="false"
       :show-elapsed-time="true"
       :show-comment="!isHidingEngineThinking"
+      :auto-collapse-branch-list="true"
     />
     <RecordComment
       v-show="bottomUIType === BottomUIType.COMMENT && !isEvaluationPuzzle"

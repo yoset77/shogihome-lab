@@ -16,6 +16,7 @@
         :show-top-control="showTopControl"
         :show-bottom-control="showBottomControl"
         :show-branches="showBranches"
+        :auto-collapse-branch-list="autoCollapseBranchList"
         :shortcut-keys="getRecordShortcutKeys(appSettings.recordShortcutKeys)"
         :branch-list-mode="appSettings.branchListMode"
         @go-begin="store.changePly(0)"
@@ -95,6 +96,11 @@ defineProps({
     type: Boolean,
     required: false,
     default: true,
+  },
+  autoCollapseBranchList: {
+    type: Boolean,
+    required: false,
+    default: false,
   },
 });
 

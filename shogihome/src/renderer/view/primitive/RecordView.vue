@@ -48,11 +48,15 @@
     <div v-if="showSubArea" class="row sub-area">
       <slot name="sub-area"></slot>
     </div>
-    <div v-else-if="showBranches" class="row branch-list-area">
+    <div
+      v-else-if="showBranchArea"
+      class="row branch-list-area"
+      :class="{ 'back-only': autoCollapseBranchList && !hasBranches }"
+    >
       <!-- NOTE: 背景だけを透過させるために背景専用の要素を作る。 -->
       <div class="move-list-background" :style="{ opacity }"></div>
       <div class="auto column regular-interval branch-list-main">
-        <div ref="branchList" class="auto full branch-list">
+        <div v-if="showBranchList" ref="branchList" class="auto full branch-list">
           <div
             v-for="(branch, index) in branches"
             :key="index"
@@ -88,7 +92,7 @@
           </button>
         </div>
       </div>
-      <div class="column branch-side-control">
+      <div v-if="showBranchList" class="column branch-side-control">
         <button :disabled="!operational || !editable" @click="swapWithPreviousBranch()">
           <Icon :icon="IconType.ARROW_UP" />
         </button>
@@ -205,6 +209,11 @@ const props = defineProps({
     type: Boolean,
     required: false,
     default: true,
+  },
+  autoCollapseBranchList: {
+    type: Boolean,
+    required: false,
+    default: false,
   },
   shortcutKeys: {
     type: Object as PropType<RecordShortcutKeys>,
@@ -392,6 +401,14 @@ const branches = computed(() => {
   }
 });
 
+const hasBranches = computed(() => (branches.value?.length ?? 0) > 0);
+
+const showBranchList = computed(() => !props.autoCollapseBranchList || hasBranches.value);
+
+const showBranchArea = computed(
+  () => props.showBranches && (showBranchList.value || !isMainBranch.value),
+);
+
 const scrollSelectedItem = (list: HTMLElement | null) => {
   const selected = list?.querySelector<HTMLElement>(".selected");
   if (!list || !selected || list.clientHeight <= 0) return;
@@ -491,6 +508,13 @@ onBeforeUnmount(() => resizeObserver?.disconnect());
   width: 100%;
   height: calc(26.2% - 15px);
   min-height: 70px;
+}
+.branch-list-area.back-only {
+  height: auto;
+  min-height: 0;
+}
+.branch-list-area.back-only .branch-list-main {
+  height: auto;
 }
 .branch-list-main {
   width: auto;

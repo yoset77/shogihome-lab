@@ -49,4 +49,9 @@ describe("record comment visibility", () => {
     expect(store.updateGameViewSettings).toHaveBeenCalledWith({ showCommentInRecordView: false });
     expect(app.updateAppSettings).toHaveBeenCalledWith({ showCommentInRecordView: false });
   });
+
+  it("forwards auto-collapse branch list setting to the record view", () => {
+    const wrapper = shallowMount(RecordPane, { props: { autoCollapseBranchList: true } });
+    expect(wrapper.getComponent(RecordView).props("autoCollapseBranchList")).toBe(true);
+  });
 });

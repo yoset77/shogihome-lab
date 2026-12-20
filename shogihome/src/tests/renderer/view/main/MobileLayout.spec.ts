@@ -244,6 +244,11 @@ describe("MobileLayout", () => {
     expect(record.compareDocumentPosition(selector) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
   });
 
+  it("auto-collapses the branch list in the record tab", () => {
+    const wrapper = mountLayout();
+    expect(wrapper.getComponent(RecordPane).props("autoCollapseBranchList")).toBe(true);
+  });
+
   it("preserves portrait sizing", async () => {
     const wrapper = mountLayout();
     const height = 844 - 10;
