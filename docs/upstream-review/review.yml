@@ -822,6 +822,29 @@ candidates:
       対象はLabの意味論のまま本譜の一致に限定し、通常の棋譜検索では変化内の一致も含む。勝敗は結果なしと勝敗未集計（unindexed）を分けて表示する。
       行クリックでは既存プレビューを開き（NORMAL状態からの表示を許可）、タブはPC版レイアウト（StandardLayout）のみに置く。
 
+  - sources:
+      - https://github.com/sunfish-shogi/shogihome/pull/1972
+    summary: Floodgateの新playing.txt形式への対応と対局リスト復活
+    status: closed
+    assessed_lab_sha: c067b195b18b44577d48db04826b5b6d0cd28415
+    targets:
+      - shogihome/src/common/links/github.ts
+      - shogihome/src/renderer/external/floodgate.ts
+      - shogihome/src/renderer/view/dialog/LoadRemoteFileDialog.vue
+      - shogihome/src/tests/renderer/external/floodgate.spec.ts
+      - shogihome/src/tests/testdata/floodgate/playing.txt
+      - shogihome/src/tests/renderer/view/dialog/LoadRemoteFileDialog.spec.ts
+    evidence: >-
+      Labは旧API廃止に合わせてFloodgateタブを廃止表示にし（2e151b440）、
+      実装・リソース・テストを削除済み（acf720db2）。上流のv2リソースとplaying.txtは取得可能で、
+      Labの既定ALLOWED_FETCH_DOMAINSはsunfish-shogi.github.ioとwdoor.c.u-tokyo.ac.jpを含む。
+      取得境界は既存の/api/fetch-remoteの許可ドメイン・プロトコル・SSRF・サイズ・タイムアウト検証に従う。
+    resolution: >-
+      上流のv2 playing.txt対応を移植し、対局中一覧・手数表示・対局者名フィルタ・再読み込み・
+      停止スイッチを復活。リソースURLは上流GitHub Pagesを参照し、モジュール内キャッシュも踏襲する。
+      LabのレスポンシブダイアログとWeb専用IPCを維持し、旧評価値・過去棋譜・勝敗表示と
+      上流specs文書は追加しない。回帰確認はfloodgate.spec.tsとLoadRemoteFileDialog.spec.ts。
+
 # Fixed historical reference, independent of the evolving candidate list.
 initial_audit:
   date: "2026-10-16"
