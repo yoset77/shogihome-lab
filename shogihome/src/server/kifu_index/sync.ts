@@ -61,6 +61,7 @@ export async function syncKifuDirectory(kifuDir: string) {
 
   syncStatus.isIndexing = true;
   isStopRequested = false;
+  syncStatus.lastError = undefined;
   try {
     // 1. Get all files in the directory (clear cache to ensure fresh data)
     clearKifuListCache();

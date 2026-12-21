@@ -79,6 +79,31 @@ describe("server/kifu_index/sync", () => {
     expect(getKifuFileByPath("test2.kif")).not.toBeUndefined();
   });
 
+  function writeBulkFiles(count: number) {
+    for (let i = 0; i < count; i++) {
+      fs.writeFileSync(
+        path.join(tempDir, `bulk_${String(i).padStart(2, "0")}.kif`),
+        `先手：Bulk${i}\n手数----指手----\n1 ７六歩(77)\n`,
+      );
+    }
+  }
+
+  it("clears the previous sync error when a later sync succeeds", async () => {
+    writeBulkFiles(2);
+    const single = vi.spyOn(kifuIndexDB, "upsertKifuFile").mockImplementationOnce(() => {
+      throw new Error("transient");
+    });
+    try {
+      await syncKifuDirectory(tempDir);
+    } finally {
+      single.mockRestore();
+    }
+    expect(getSyncStatus().lastError).toBeDefined();
+    await syncKifuDirectory(tempDir);
+    expect(getSyncStatus().lastError).toBeUndefined();
+    expect(getKifuCount()).toBe(2);
+  });
+
   it("should handle updates and deletions via events", async () => {
     const kifPath = "event_test.kif";
     const fullPath = path.join(tempDir, kifPath);
