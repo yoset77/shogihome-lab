@@ -1070,4 +1070,29 @@ describe("server/database/kifu_index", () => {
     expect(getKifuFileByPath("test1.kif")).toBeDefined();
     expect(searchKifu({ sfen: "unique" })).toHaveLength(1);
   });
+
+  it("rolls back a file upsert when position cleanup fails", () => {
+    upsertKifuFile(makeMetadata("test1.kif"), [{ sfen: "unique", ply: 0 }]);
+    const testDb = new DatabaseSync(path.join(testDataDir, "kifu_index.db"));
+    try {
+      testDb.exec(`
+        CREATE TRIGGER fail_position_delete
+        BEFORE DELETE ON positions
+        BEGIN
+          SELECT RAISE(ABORT, 'blocked position delete');
+        END
+      `);
+    } finally {
+      testDb.close();
+    }
+
+    expect(() =>
+      upsertKifuFile(makeMetadata("test1.kif"), [{ sfen: "replacement", ply: 0 }]),
+    ).toThrow("blocked position delete");
+
+    expect(getKifuFileByPath("test1.kif")).toBeDefined();
+    expect(searchKifu({ sfen: "unique" })).toHaveLength(1);
+    expect(searchKifu({ sfen: "replacement" })).toHaveLength(0);
+    expect(getPositionCount()).toBe(1);
+  });
 });

@@ -75,10 +75,6 @@ export function initDatabase(dataDir: string) {
       )
     `);
 
-    db.exec(
-      "CREATE INDEX IF NOT EXISTS idx_kifu_files_metadata ON kifu_files(black_name, white_name, start_date, event);",
-    );
-
     db.exec(`
       CREATE TABLE IF NOT EXISTS positions (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -100,16 +96,7 @@ export function initDatabase(dataDir: string) {
     `);
 
     migrateKifuIndexSchema();
-    // Scan this ascending index in reverse to satisfy the descending search
-    // order, including the implicit rowid (id) tiebreaker.
-    db.exec(
-      "CREATE INDEX IF NOT EXISTS idx_kifu_files_sort ON kifu_files(start_date, indexed_at);",
-    );
-    db.exec("CREATE INDEX IF NOT EXISTS idx_kifu_files_strategy ON kifu_files(strategy);");
-
-    db.exec(
-      "CREATE INDEX IF NOT EXISTS idx_kifu_positions_lookup ON kifu_positions(position_id, is_variation, kifu_id, ply, next_move);",
-    );
+    createSearchIndexes();
     db.exec("COMMIT");
 
     insertKifuFileStmt = db.prepare(`
@@ -253,6 +240,20 @@ function getKifuPositionIds(kifuId: number): number[] {
 
 const KIFU_INDEX_SCHEMA_VERSION = 4;
 
+const SEARCH_INDEX_DEFINITIONS = [
+  "CREATE INDEX IF NOT EXISTS idx_kifu_files_metadata ON kifu_files(black_name, white_name, start_date, event)",
+  // Scan this ascending index in reverse to satisfy the descending search
+  // order, including the implicit rowid (id) tiebreaker.
+  "CREATE INDEX IF NOT EXISTS idx_kifu_files_sort ON kifu_files(start_date, indexed_at)",
+  "CREATE INDEX IF NOT EXISTS idx_kifu_files_strategy ON kifu_files(strategy)",
+  "CREATE INDEX IF NOT EXISTS idx_kifu_positions_lookup ON kifu_positions(position_id, is_variation, kifu_id, ply, next_move)",
+] as const;
+
+function createSearchIndexes(): void {
+  if (!db) return;
+  for (const definition of SEARCH_INDEX_DEFINITIONS) db.exec(definition);
+}
+
 function migrateKifuIndexSchema(): void {
   if (!db) return;
   const currentVersion = Number(db.prepare("PRAGMA user_version").get()?.user_version ?? 0);
@@ -317,87 +318,90 @@ function migrateKifuIndexSchema(): void {
   db.exec(`PRAGMA user_version = ${KIFU_INDEX_SCHEMA_VERSION}`);
 }
 
-export function upsertKifuFile(
+// Assumes the caller already opened a transaction.
+function upsertKifuFileInTransaction(
   metadata: Omit<KifuFileMetadata, "indexed_at">,
   positions: KifuPositionData[],
 ) {
-  if (!db) return;
   const now = Date.now();
 
+  // Check if file already exists
+  const existing = getKifuFileIdStmt?.get(metadata.file_path) as { id: number } | undefined;
+
+  let kifuId: number;
+  let previousPositionIds: number[] = [];
+  if (existing) {
+    kifuId = existing.id;
+    previousPositionIds = getKifuPositionIds(kifuId);
+    deleteKifuPositionsStmt?.run(kifuId);
+
+    updateKifuFileStmt?.run(
+      metadata.mtime,
+      metadata.size,
+      metadata.black_name ?? null,
+      metadata.white_name ?? null,
+      metadata.start_date ?? null,
+      metadata.event ?? null,
+      metadata.strategy ?? null,
+      metadata.strategy_raw ?? null,
+      metadata.strategy_source ?? null,
+      metadata.strategy_score ?? null,
+      metadata.strategy_classifier_version ?? null,
+      metadata.strategy_index_version ?? 0,
+      metadata.position_index_version ?? 0,
+      metadata.outcome ?? null,
+      now,
+      kifuId,
+    );
+  } else {
+    const result = insertKifuFileStmt?.run(
+      metadata.file_path,
+      metadata.mtime,
+      metadata.size,
+      metadata.black_name ?? null,
+      metadata.white_name ?? null,
+      metadata.start_date ?? null,
+      metadata.event ?? null,
+      metadata.strategy ?? null,
+      metadata.strategy_raw ?? null,
+      metadata.strategy_source ?? null,
+      metadata.strategy_score ?? null,
+      metadata.strategy_classifier_version ?? null,
+      metadata.strategy_index_version ?? 0,
+      metadata.position_index_version ?? 0,
+      metadata.outcome ?? null,
+      now,
+    );
+    kifuId = Number(result?.lastInsertRowid);
+  }
+
+  for (const pos of positions) {
+    const result = insertPositionStmt?.run(pos.sfen);
+    const posRow =
+      result?.changes === 1
+        ? { id: Number(result.lastInsertRowid) }
+        : (getPositionIdStmt?.get(pos.sfen) as { id: number } | undefined);
+    if (posRow) {
+      insertKifuPositionStmt?.run(
+        kifuId,
+        posRow.id,
+        pos.ply,
+        pos.next_move ?? null,
+        pos.is_variation ? 1 : 0,
+      );
+    }
+  }
+
+  for (const positionId of previousPositionIds) {
+    deleteOrphanedPositionStmt?.run(positionId);
+  }
+}
+
+function runInTransaction(label: string, fn: () => void) {
+  if (!db) return;
   try {
     db.exec("BEGIN IMMEDIATE");
-
-    // Check if file already exists
-    const existing = getKifuFileIdStmt?.get(metadata.file_path) as { id: number } | undefined;
-
-    let kifuId: number;
-    let previousPositionIds: number[] = [];
-    if (existing) {
-      kifuId = existing.id;
-      previousPositionIds = getKifuPositionIds(kifuId);
-      deleteKifuPositionsStmt?.run(kifuId);
-
-      updateKifuFileStmt?.run(
-        metadata.mtime,
-        metadata.size,
-        metadata.black_name ?? null,
-        metadata.white_name ?? null,
-        metadata.start_date ?? null,
-        metadata.event ?? null,
-        metadata.strategy ?? null,
-        metadata.strategy_raw ?? null,
-        metadata.strategy_source ?? null,
-        metadata.strategy_score ?? null,
-        metadata.strategy_classifier_version ?? null,
-        metadata.strategy_index_version ?? 0,
-        metadata.position_index_version ?? 0,
-        metadata.outcome ?? null,
-        now,
-        kifuId,
-      );
-    } else {
-      const result = insertKifuFileStmt?.run(
-        metadata.file_path,
-        metadata.mtime,
-        metadata.size,
-        metadata.black_name ?? null,
-        metadata.white_name ?? null,
-        metadata.start_date ?? null,
-        metadata.event ?? null,
-        metadata.strategy ?? null,
-        metadata.strategy_raw ?? null,
-        metadata.strategy_source ?? null,
-        metadata.strategy_score ?? null,
-        metadata.strategy_classifier_version ?? null,
-        metadata.strategy_index_version ?? 0,
-        metadata.position_index_version ?? 0,
-        metadata.outcome ?? null,
-        now,
-      );
-      kifuId = Number(result?.lastInsertRowid);
-    }
-
-    for (const pos of positions) {
-      const result = insertPositionStmt?.run(pos.sfen);
-      const posRow =
-        result?.changes === 1
-          ? { id: Number(result.lastInsertRowid) }
-          : (getPositionIdStmt?.get(pos.sfen) as { id: number } | undefined);
-      if (posRow) {
-        insertKifuPositionStmt?.run(
-          kifuId,
-          posRow.id,
-          pos.ply,
-          pos.next_move ?? null,
-          pos.is_variation ? 1 : 0,
-        );
-      }
-    }
-
-    for (const positionId of previousPositionIds) {
-      deleteOrphanedPositionStmt?.run(positionId);
-    }
-
+    fn();
     db.exec("COMMIT");
   } catch (e) {
     try {
@@ -405,9 +409,16 @@ export function upsertKifuFile(
     } catch {
       // ignore rollback errors to preserve original error
     }
-    console.error("Failed to upsert kifu file to DB:", e);
+    console.error(`Failed to ${label} in DB:`, e);
     throw e;
   }
+}
+
+export function upsertKifuFile(
+  metadata: Omit<KifuFileMetadata, "indexed_at">,
+  positions: KifuPositionData[],
+) {
+  runInTransaction("upsert kifu file", () => upsertKifuFileInTransaction(metadata, positions));
 }
 
 export function backfillKifuFileMetadata(
@@ -437,10 +448,7 @@ export function backfillKifuFileMetadata(
 }
 
 export function deleteKifuFile(filePath: string) {
-  if (!db) return;
-  try {
-    db.exec("BEGIN IMMEDIATE");
-
+  runInTransaction("delete kifu file", () => {
     const existing = getKifuFileIdStmt?.get(filePath) as { id: number } | undefined;
     const previousPositionIds = existing ? getKifuPositionIds(existing.id) : [];
 
@@ -449,17 +457,7 @@ export function deleteKifuFile(filePath: string) {
     for (const positionId of previousPositionIds) {
       deleteOrphanedPositionStmt?.run(positionId);
     }
-
-    db.exec("COMMIT");
-  } catch (e) {
-    try {
-      db.exec("ROLLBACK");
-    } catch {
-      // ignore rollback errors to preserve original error
-    }
-    console.error("Failed to delete kifu file from DB:", e);
-    throw e;
-  }
+  });
 }
 
 export function getKifuFileByPath(
