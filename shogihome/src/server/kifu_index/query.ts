@@ -1,3 +1,4 @@
+import { Position } from "tsshogi";
 import { readKifuSearchQuery } from "@/common/file/kifu_search";
 import { t } from "@/common/i18n";
 import { HttpError } from "@/server/errors";
@@ -7,7 +8,9 @@ export function normalizeKifuSearchQuery(value: unknown) {
   try {
     const query = readKifuSearchQuery(value);
     const sfen = query.sfen ? getNormalizedSfen(query.sfen) : undefined;
-    if (query.sfen && !sfen) throw new Error("Invalid search position");
+    // Importers may generate overlong hand counts that normalization cannot parse back.
+    if (query.sfen && (!sfen || !Position.isValidSFEN(sfen)))
+      throw new Error("Invalid search position");
     return {
       ...query,
       sfen: sfen ?? undefined,

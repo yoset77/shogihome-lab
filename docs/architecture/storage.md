@@ -45,6 +45,7 @@ Server data rootは [`src/node/proc/path.ts`](../../shogihome/src/node/proc/path
 - Watcherはconfigured rootのreal pathを基準に監視します。Atomic writerの内部名前空間は監視対象から除外し、内部lockの変化をユーザーファイルの変更として扱いません。
 - Indexのschemaやclassifier versionが変わった場合は、元ファイルから再同期できます。
 - 局面関連は同一file・正規化SFENを1件にまとめ、共有の深さ優先走査で最初の箇所を代表とします。その箇所の先頭の継続手と変化手順内かどうかも保持します。Previewとopenも同じ共有選択規則を使います。継続手の未取得と、取得済みだが継続がない状態は区別します。
+- 局面keyにはimporterが生成したSFENから手数を除いた値を使い、壊れた棋譜由来の不正形式の値を含み得ます。索引作成時には局面ごとのSFEN再検証を行いません。検索・前例などの入力はAPI境界で正規化した後に既存のSFEN形式validatorを通すため、形式不正のkeyは検索に一致しません。この検証は形式のみを対象とし、駒の規定枚数、二歩、到達可能性など局面・指し手の合法性は保証しません。`positions.sfen` を直接解釈する利用側は有効なSFENだと仮定せず、既存のvalidatorを通します。
 - 局面関連の派生情報は戦型判定とは別の版で追跡します。読み込んだfileの更新時刻・サイズが索引と一致し、局面情報の版も最新なら、戦型や勝敗のbackfillでは局面関連を生成しません。Fileまたは局面情報の版が変わった場合は関連全体を再構築します。
 - 検索統計は検索・件数取得と同じSQL条件から全一致fileを集計します。一覧のpaginationは集計対象に影響せず、戦型・対局者・勝敗と、局面検索時の代表次手を同じ一致集合・同じDB snapshotから取得します。集計時点のindexを対象とし、過去の検索結果を固定保存する機能ではありません。
 - 検索条件の入力予算は [`common/file/kifu_search.ts`](../../shogihome/src/common/file/kifu_search.ts) で共有し、検索・件数・統計・export・一括解析に適用します。HTTPの検索系入口は [`security.ts`](../../shogihome/src/server/security.ts) のclient別rate枠を共有し、超過要求をqueueに積みません。

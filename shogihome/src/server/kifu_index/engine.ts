@@ -6,8 +6,10 @@ import {
   Position,
   formatMove,
   formatSpecialMove,
+  fileToMultiByteChar,
   getBlackPlayerName,
   getWhitePlayerName,
+  rankToKanji,
   type ImmutableNode,
   type ImmutableRecord,
 } from "tsshogi";
@@ -47,26 +49,25 @@ function normalizeDate(dateStr?: string): string | undefined {
   return undefined;
 }
 
-function isValidPositionSfen(sfen: string): boolean {
-  try {
-    if (Position.isValidSFEN(sfen)) return true;
-  } catch (error) {
-    console.warn("Failed to parse kifu index position:", error);
-    return false;
-  }
-  console.warn("Invalid SFEN string:", sfen);
-  return false;
-}
-
 function formatKifuNextMove(node: ImmutableNode): string {
   const next = node.next;
   if (!next) return "";
   if (!(next.move instanceof Move)) return formatSpecialMove(next.move, node.nextColor);
-  // Reuse the Japanese notation computed while importing the record. Rebuild
-  // repeated destinations without "同" so the continuation includes its square.
+  // Reuse the Japanese notation computed while importing the record. For a
+  // repeated destination, expand its leading "同" to the square instead of
+  // rebuilding the notation from a re-parsed Position; displayText already
+  // carries the piece, promotion, and direction modifier.
   if (!(node.move instanceof Move) || !node.move.to.equals(next.move.to)) {
     return next.displayText;
   }
+  const nextMove = next.move;
+  const expanded = next.displayText.replace(
+    /^([☗☖▲△▼▽]?)同[　 ]*/,
+    (_, mark: string) =>
+      `${mark}${fileToMultiByteChar(nextMove.to.file)}${rankToKanji(nextMove.to.rank)}`,
+  );
+  if (expanded !== next.displayText) return expanded;
+  // Defensive fallback for a notation that does not start with "同".
   const position = Position.newBySFEN(node.sfen);
   return position ? formatMove(position, next.move) : "";
 }
@@ -175,9 +176,11 @@ export async function parseKifuFile(
 }
 
 export function buildKifuPositions(first: ImmutableNode): KifuPositionData[] {
+  // Trust importer-generated SFENs for this derived index to avoid
+  // re-validating every position. Malformed records may contribute
+  // invalid position keys.
   const positions: KifuPositionData[] = [];
   for (const { node, isVariation } of iterateKifuNodes(first)) {
-    if (!isValidPositionSfen(node.sfen)) continue;
     positions.push({
       sfen: normalizeSfen(node.sfen),
       ply: node.ply,

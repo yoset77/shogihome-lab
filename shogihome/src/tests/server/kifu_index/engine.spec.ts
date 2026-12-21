@@ -12,6 +12,8 @@ import {
   KIFU_POSITION_INDEX_VERSION,
 } from "@/server/database/kifu_index";
 import { encodeText } from "@/common/helpers/encode";
+import { t } from "@/common/i18n";
+import { Position, Record } from "tsshogi";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
@@ -280,6 +282,87 @@ describe("server/kifu_index/engine", () => {
         expect.objectContaining({ matched_ply: ply, next_move }),
       ]);
     }
+  });
+
+  it("indexes every position of a handicap game without re-validating SFENs", async () => {
+    const filename = "handicap-positions.kif";
+    fs.writeFileSync(
+      path.join(tempDir, filename),
+      "手合割：二枚落ち\n上手番\n手数----指手----\n1 ６二銀(71)\n2 ７六歩(77)\n",
+    );
+    const result = await parseAndIndexFile(tempDir, filename);
+    if (!result) throw new Error("Failed to parse fixture");
+
+    expect(result.positions).toHaveLength(3);
+    expect(result.positions[0].sfen).toBe(
+      "lnsgkgsnl/9/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL w -",
+    );
+    expect(result.positions[0].next_move).toBe("☖６二銀");
+    expect(result.positions[1].next_move).toBe("☗７六歩");
+  });
+
+  it("expands a 同 continuation preserving a non-promotion suffix", () => {
+    const record = new Record();
+    for (const usi of ["2g2f", "3c3d", "3g3f", "3d3e", "3i3h", "3e3f", "3h3g", "3f3g"]) {
+      const move = record.position.createMoveByUSI(usi);
+      if (!move || !record.append(move)) throw new Error(`failed to append ${usi}`);
+    }
+    // The pawn captures on the promotion zone without promoting; only the
+    // leading 同 may be replaced by its square.
+    expect(buildKifuPositions(record.first)[7].next_move).toBe("☖３七歩不成");
+  });
+
+  it("expands a 同 gold capture to its square", () => {
+    const record = new Record();
+    for (const usi of [
+      "7g7f",
+      "3c3d",
+      "5g5f",
+      "3d3e",
+      "5f5e",
+      "3e3f",
+      "5e5d",
+      "3f3g",
+      "5d5c",
+      "3g3h",
+      "4i3h",
+    ]) {
+      const move = record.position.createMoveByUSI(usi);
+      if (!move || !record.append(move)) throw new Error(`failed to append ${usi}`);
+    }
+    expect(buildKifuPositions(record.first)[10].next_move).toBe("☗３八金");
+  });
+
+  it("expands a 同 continuation preserving its direction modifier", () => {
+    const record = Record.newByUSI(
+      "position sfen 4k4/9/9/9/9/4p4/9/3G1G3/4K4 w - 1 moves 5f5g 4h5g",
+    );
+    if (record instanceof Error) throw record;
+
+    expect(record.current.displayText).toBe("☗同　金右");
+    expect(buildKifuPositions(record.first).at(-2)?.next_move).toBe("☗５七金右");
+  });
+
+  it("keeps a JKF position whose SFEN is syntactically malformed", async () => {
+    const board: unknown[][] = Array.from({ length: 9 }, () => Array(9).fill(null));
+    board[4][0] = { kind: "OU", color: 0 };
+    board[4][8] = { kind: "OU", color: 1 };
+    fs.writeFileSync(
+      path.join(tempDir, "bad-hand.jkf"),
+      JSON.stringify({
+        header: {},
+        initial: { preset: "OTHER", data: { color: 0, board, hands: [{ FU: 100 }, {}] } },
+        moves: [],
+      }),
+    );
+    const result = await parseAndIndexFile(tempDir, "bad-hand.jkf");
+    if (!result) throw new Error("Failed to parse fixture");
+    expect(result.positions).toHaveLength(1);
+    expect(result.positions[0].sfen).toBe("4K4/9/9/9/9/9/9/9/4k4 b 100P");
+    expect(Position.isValidSFEN(result.positions[0].sfen)).toBe(false);
+    expect(() => normalizeKifuSearchQuery({ sfen: "4K4/9/9/9/9/9/9/9/4k4 b 99PP 1" })).toThrow(
+      t.serverInvalidKifuSearch,
+    );
   });
 
   it("backfills next moves for unchanged files instead of updating only strategy metadata", async () => {
