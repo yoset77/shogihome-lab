@@ -24,7 +24,7 @@ const kifuIndexMock = vi.hoisted(() => ({
   getKifuCount: vi.fn(() => 0),
   searchKifu: vi.fn(() => [] as unknown[]),
   getKifuPrecedents: vi.fn(() => ({
-    sfen: "normalized sfen",
+    sfen: "lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b -",
     total: 0,
     outcomes: { blackWin: 0, whiteWin: 0, draw: 0, none: 0, unindexed: 0 },
     nextMoves: [],
@@ -104,7 +104,9 @@ describe("Kifu search API", () => {
   });
 
   it("should pass normalized sfen to the database search", async () => {
-    sfenMock.getNormalizedSfen.mockReturnValue("normalized sfen");
+    sfenMock.getNormalizedSfen.mockReturnValue(
+      "lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b -",
+    );
 
     const response = await requestApp(
       app,
@@ -115,7 +117,7 @@ describe("Kifu search API", () => {
 
     expect(response.status).toBe(200);
     expect(kifuIndexMock.searchKifu).toHaveBeenCalledWith({
-      sfen: "normalized sfen",
+      sfen: "lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b -",
       keyword: undefined,
       player1: undefined,
       player2: undefined,
@@ -138,7 +140,9 @@ describe("Kifu search API", () => {
   );
 
   it("round-trips one positional query and includes only public indexing progress", async () => {
-    sfenMock.getNormalizedSfen.mockReturnValue("normalized sfen");
+    sfenMock.getNormalizedSfen.mockReturnValue(
+      "lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b -",
+    );
     kifuIndexSyncMock.getSyncStatus.mockReturnValueOnce({
       isIndexing: true,
       total: 50000,
@@ -153,7 +157,7 @@ describe("Kifu search API", () => {
     expect(fetch).toHaveBeenCalledOnce();
     expect(sfenMock.getNormalizedSfen).toHaveBeenCalledWith("position startpos");
     expect(kifuIndexMock.getKifuPrecedents).toHaveBeenCalledWith({
-      sfen: "normalized sfen",
+      sfen: "lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b -",
     });
     expect(response.indexing).toEqual({ total: 50000, indexed: 20 });
     expect(response).not.toHaveProperty("players");
@@ -211,7 +215,9 @@ describe("Kifu search API", () => {
   it.each([undefined, false, true])(
     "round-trips renderer outcome and turn filters through every search API: %s",
     async (isStrictTurn) => {
-      sfenMock.getNormalizedSfen.mockReturnValue("normalized sfen");
+      sfenMock.getNormalizedSfen.mockReturnValue(
+        "lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b -",
+      );
       kifuIndexMock.getKifuSearchCount.mockReturnValue(1);
       const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
         const headers = new Headers(init?.headers);
@@ -237,7 +243,7 @@ describe("Kifu search API", () => {
 
       const normalized = {
         ...params,
-        sfen: "normalized sfen",
+        sfen: "lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b -",
         isStrictTurn: isStrictTurn ?? false,
       };
       expect(kifuIndexMock.searchKifu).toHaveBeenCalledWith({
@@ -364,7 +370,9 @@ describe("Kifu search API", () => {
   );
 
   it("shares one rate budget across search, precedents, export, and batch preparation", async () => {
-    sfenMock.getNormalizedSfen.mockReturnValue("normalized sfen");
+    sfenMock.getNormalizedSfen.mockReturnValue(
+      "lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b -",
+    );
     const routes = ["/search", "/search/count", "/search/statistics", "/precedents?sfen=startpos"];
     for (let index = 0; index < KIFU_SEARCH_RATE_LIMIT; index++) {
       expect(
@@ -402,7 +410,9 @@ describe("Kifu search API", () => {
   });
 
   it("uses normalized combined filters for statistics without applying result pagination", async () => {
-    sfenMock.getNormalizedSfen.mockReturnValue("normalized sfen");
+    sfenMock.getNormalizedSfen.mockReturnValue(
+      "lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b -",
+    );
     const response = await requestApp(
       app,
       "GET",
@@ -420,7 +430,7 @@ describe("Kifu search API", () => {
       nextMoves: [{ move: "☗２五歩", count: 1 }],
     });
     expect(kifuIndexMock.getKifuSearchStatistics).toHaveBeenCalledWith({
-      sfen: "normalized sfen",
+      sfen: "lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b -",
       keyword: "Final",
       player1: "A",
       player2: "B",
