@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   startBatchAnalysis: vi.fn(),
   confirm: vi.fn(),
   listServerDirectories: vi.fn(),
+  record: { current: { ply: 5 }, moves: [] as unknown[] },
   analysisSource: undefined as
     | { kind: "folder"; directory: string; subdirectories: boolean }
     | { kind: "search"; search: { player1?: string } }
@@ -48,6 +49,7 @@ describe("AnalysisDialog MultiPV", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();
+    mocks.record.current.ply = 5;
     mocks.analysisSource = undefined;
     mocks.listServerDirectories.mockResolvedValue({ path: "", directories: [] });
     mocks.prepareBatch.mockResolvedValue({
@@ -426,4 +428,36 @@ describe("AnalysisDialog MultiPV", () => {
       expect(mocks.error).toHaveBeenCalledWith(new Error(t.multiPVInvalid(1, 10)));
     },
   );
+
+  it.each([
+    { currentPly: 5, expectedStartPly: 5 },
+    { currentPly: 0, expectedStartPly: 1 },
+  ])(
+    "sets the start ply to $expectedStartPly from current ply $currentPly",
+    async ({ currentPly, expectedStartPly }) => {
+      mocks.record.current.ply = currentPly;
+      const wrapper = await dialog();
+      await wrapper.get("button.current-position").trigger("click");
+      await wrapper.get('button[data-hotkey="Enter"]').trigger("click");
+      expect(mocks.startAnalysis).toHaveBeenCalledWith(
+        expect.objectContaining({
+          startCriteria: { enableNumber: true, number: expectedStartPly },
+        }),
+        false,
+      );
+    },
+  );
+
+  it("shows the current-position button only for the current record", async () => {
+    mocks.analysisSource = { kind: "search", search: {} };
+    const wrapper = await dialog();
+    const button = wrapper.get<HTMLButtonElement>("button.current-position");
+    const visible = () => button.element.style.display !== "none";
+    // Opened from search results, the initial target is "search".
+    expect(visible()).toBe(false);
+    await selectTarget(wrapper, "record");
+    expect(visible()).toBe(true);
+    await selectTarget(wrapper, "folder");
+    expect(visible()).toBe(false);
+  });
 });

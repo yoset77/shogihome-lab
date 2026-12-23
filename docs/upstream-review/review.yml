@@ -823,6 +823,26 @@ candidates:
       行クリックでは既存プレビューを開き（NORMAL状態からの表示を許可）、タブはPC版レイアウト（StandardLayout）のみに置く。
 
   - sources:
+      - https://github.com/sunfish-shogi/shogihome/pull/1970
+    summary: 解析ダイアログの開始手数へ現在の局面を設定するボタン
+    status: closed
+    assessed_lab_sha: 07fcb7aa85d887611587b01424d5660c55e3b28a
+    targets:
+      - shogihome/src/renderer/view/dialog/AnalysisDialog.vue
+      - shogihome/src/tests/renderer/view/dialog/AnalysisDialog.spec.ts
+    evidence: >-
+      #1970の主題である片側手番のみ解析（AnalysisTargetTurn、設定・解析ストア変更）は分離可能で、
+      ボタン部分はAnalysisDialogへの追加と既存i18nキーcurrentPositionの利用だけである。
+      Labにもrecord/folder/searchのtargetと全ロケールのcurrentPositionがあり、
+      store.record.current.plyと開始手数（Serverではnumber-1から開始）の意味論も同じである。
+      上流main 61fe064までボタンへの後続修正はないことを確認。実ブラウザーの狭幅表示は未確認。
+    resolution: >-
+      ボタン・ハンドラ・CSSだけを移植し、開始局面では1手目から開始する。
+      対象手番の設定・解析ロジック・新規i18nキーは取り込まず、Lab独自の
+      .form-group幅（502px、max-width 100%）は維持する。
+      現在局面・初期局面・folder/searchでの非表示をAnalysisDialog.spec.tsで確認。
+
+  - sources:
       - https://github.com/sunfish-shogi/shogihome/pull/1972
     summary: Floodgateの新playing.txt形式への対応と対局リスト復活
     status: closed
