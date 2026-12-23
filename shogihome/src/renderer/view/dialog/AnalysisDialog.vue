@@ -110,6 +110,13 @@
             :disabled="!settings.startCriteria.enableNumber"
           />
           <div class="form-item-small-label">{{ t.plySuffix }}{{ t.fromSuffix }}</div>
+          <button
+            v-show="target === 'record'"
+            class="current-position"
+            @click="setStartToCurrentPosition"
+          >
+            {{ t.currentPosition }}
+          </button>
         </div>
         <div class="form-item">
           <ToggleButton v-model:value="settings.endCriteria.enableNumber" />
@@ -329,6 +336,12 @@ onMounted(async () => {
   }
 });
 
+const setStartToCurrentPosition = () => {
+  // Start from the move leading to the current position (ply 1 at the initial position).
+  settings.value.startCriteria.enableNumber = true;
+  settings.value.startCriteria.number = Math.max(store.record.current.ply, 1);
+};
+
 const onStart = async () => {
   const engine = resolveLanEngine(engineURI.value, lanStore.engineList.value, "research");
   if (!engine) {
@@ -431,6 +444,12 @@ const onCancel = () => {
 }
 input.small {
   width: 50px;
+}
+button.current-position {
+  font-size: 0.8em;
+  line-height: 1em;
+  height: 1.8em;
+  margin-left: 5px;
 }
 .selector {
   max-width: 210px;
