@@ -746,6 +746,8 @@ export const ja: Texts = {
   serverInvalidDestination: "保存先が無効です。",
   serverFileExists: "ファイルが既に存在します。",
   serverBookSessionExpired: "定跡セッションの期限が切れました。定跡を開き直してください。",
+  serverBookSourceUnavailable:
+    "元の定跡ファイルを読み直せません。編集内容はセッションに保持されています。元のファイルが利用可能になってから再試行してください。",
   serverBookImportLimit: "定跡の取り込み上限を超えました。",
   serverBookImportBusy: "別の定跡を取り込み中です。",
   serverBookNotOrdered: "定跡が局面順に並んでいません。",

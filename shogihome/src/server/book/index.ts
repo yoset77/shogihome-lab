@@ -43,7 +43,7 @@ import {
   searchAperyBookMovesOnTheFly,
   storeAperyBook,
 } from "./apery.js";
-import { writeStreamAtomic } from "@/server/file/atomic_stream";
+import { requiresClosedRenameTarget, writeStreamAtomic } from "@/server/file/atomic_stream";
 import { canonicalForComparison } from "@/server/file/path";
 import { HttpError } from "@/server/errors";
 import { isReservedServerEntryName } from "@/common/file/upload";
@@ -79,11 +79,19 @@ type InMemoryBook = Book & {
   busy: boolean;
 };
 
+type BookFileRecovery = {
+  path: string;
+  original: fs.BigIntStats;
+  validateDestination?: () => boolean;
+  pending?: Promise<fs.promises.FileHandle>;
+};
+
 type OnTheFlyBook = Book & {
   type: "on-the-fly";
   targetClaim: BookPathClaim;
   readClaim: BookPathClaim;
   file?: fs.promises.FileHandle;
+  recovery?: BookFileRecovery;
   size: number;
   saved: boolean;
   busy: boolean;
@@ -160,6 +168,49 @@ async function listFilesInsideRoot(
   return files;
 }
 
+// A failed Windows replacement can leave the source temporarily inaccessible.
+// Never apply the session's edits to a different file at the same path.
+async function reopenBookFile(book: OnTheFlyBook, recovery: BookFileRecovery) {
+  const { path, original, validateDestination } = recovery;
+  if (validateDestination && !validateDestination()) {
+    throw new HttpError(403, t.serverInvalidDestination);
+  }
+  const file = await fs.promises.open(path, "r");
+  try {
+    const stat = await file.stat({ bigint: true });
+    if (
+      book.recovery !== recovery ||
+      stat.dev !== original.dev ||
+      stat.ino !== original.ino ||
+      stat.size !== original.size ||
+      stat.mtimeNs !== original.mtimeNs
+    ) {
+      throw new Error("Book source changed while reopening");
+    }
+    book.file = file;
+    book.recovery = undefined;
+    return file;
+  } catch (error) {
+    await file.close();
+    throw error;
+  }
+}
+
+function recoverBookFile(book: OnTheFlyBook): Promise<fs.promises.FileHandle> {
+  const recovery = book.recovery;
+  if (!recovery) throw new HttpError(409, t.processingPleaseWait);
+  // Parallel lookups share one attempt. A later operation can retry a failed open.
+  recovery.pending ??= reopenBookFile(book, recovery)
+    .catch((error) => {
+      getAppLogger().warn("Failed to reopen book source: %s", error);
+      throw new HttpError(503, t.serverBookSourceUnavailable);
+    })
+    .finally(() => {
+      recovery.pending = undefined;
+    });
+  return recovery.pending;
+}
+
 // マージ済みのエントリーを取得する。
 async function retrieveMergedEntry(book: BookHandle, sfen: string): Promise<BookEntry | undefined> {
   switch (book.format) {
@@ -168,7 +219,8 @@ async function retrieveMergedEntry(book: BookHandle, sfen: string): Promise<Book
       if (book.type === "in-memory" || entry?.type === "normal") {
         return entry;
       }
-      const base = await searchYaneuraOuBookMovesOnTheFly(sfen, book.file!, book.size);
+      const file = book.file ?? (await recoverBookFile(book));
+      const base = await searchYaneuraOuBookMovesOnTheFly(sfen, file, book.size);
       return mergeBookEntries(base, entry);
     }
     case "apery": {
@@ -176,7 +228,8 @@ async function retrieveMergedEntry(book: BookHandle, sfen: string): Promise<Book
       if (book.type === "in-memory" || entry?.type === "normal") {
         return entry;
       }
-      const base = await searchAperyBookMovesOnTheFly(sfen, book.file!, book.size);
+      const file = book.file ?? (await recoverBookFile(book));
+      const base = await searchAperyBookMovesOnTheFly(sfen, file, book.size);
       return mergeBookEntries(base, entry);
     }
     case "sbk":
@@ -197,7 +250,7 @@ async function retrieveMergedEntry(book: BookHandle, sfen: string): Promise<Book
       }
       const base = await searchYbbBookMovesOnTheFly(
         sfen,
-        book.file!,
+        book.file ?? (await recoverBookFile(book)),
         book.size,
         book.recordCount!,
         book.flags!,
@@ -551,6 +604,7 @@ export function initBookSession(session: number): void {
 
 function disposeBook(book: BookHandle, keep?: BookPathClaim): void {
   if (book.type === "on-the-fly") {
+    book.recovery = undefined;
     book.file?.close().catch((e) => {
       getAppLogger().warn("Failed to close book file handle: %s", e);
     });
@@ -585,7 +639,8 @@ async function writeBook(book: BookHandle, filePath: string, file: fs.WriteStrea
       if (book.type === "in-memory") {
         await storeYaneuraOuBook(book, file);
       } else {
-        const input = book.file!.createReadStream({
+        const source = book.file ?? (await recoverBookFile(book));
+        const input = source.createReadStream({
           encoding: "utf-8",
           autoClose: false,
           start: 0,
@@ -601,7 +656,8 @@ async function writeBook(book: BookHandle, filePath: string, file: fs.WriteStrea
       if (book.type === "in-memory") {
         await storeAperyBook(book, file);
       } else {
-        const input = book.file!.createReadStream({
+        const source = book.file ?? (await recoverBookFile(book));
+        const input = source.createReadStream({
           autoClose: false,
           start: 0,
           highWaterMark: 1024 * 1024,
@@ -626,7 +682,8 @@ async function writeBook(book: BookHandle, filePath: string, file: fs.WriteStrea
       if (book.type === "in-memory") {
         await storeYbbBook(book.entries, file.path);
       } else {
-        await mergeYbbBook(book.file!, book.recordCount!, book.flags!, book.entries, file.path);
+        const source = book.file ?? (await recoverBookFile(book));
+        await mergeYbbBook(source, book.recordCount!, book.flags!, book.entries, file.path);
       }
       break;
   }
@@ -662,6 +719,7 @@ async function saveBookOverwriteOnTheFly(
   getAppLogger().info("Overwriting on-the-fly book atomically: path=%s", filePath);
   const saveStartedAt = Date.now();
   let prepared: OnTheFlyBook | undefined;
+  let suspended: BookFileRecovery | undefined;
   try {
     await writeStreamAtomic(filePath, (file) => writeBook(book, filePath, file), {
       encoding: "utf-8",
@@ -684,6 +742,22 @@ async function saveBookOverwriteOnTheFly(
           Date.now() - rebuildStartedAt,
           Date.now() - saveStartedAt,
         );
+        // Windows permits moving the open temporary file, but the old
+        // destination must be closed. A save-as target can differ from it.
+        if (requiresClosedRenameTarget() && claim === book.readClaim && book.file) {
+          const original = await book.file.stat({ bigint: true });
+          suspended = { path: path.resolve(filePath), original, validateDestination };
+          await book.file.close();
+          book.file = undefined;
+        }
+      },
+      onPublishFailed: async () => {
+        await discardPreparedBook(prepared);
+        if (suspended && bookFiles.get(session) === book && (!book.file || book.file.fd === -1)) {
+          book.file = undefined;
+          book.recovery = suspended;
+          await recoverBookFile(book);
+        }
       },
       onPublished: () => {
         // Called synchronously right after the rename, while the writer
@@ -698,10 +772,10 @@ async function saveBookOverwriteOnTheFly(
       },
     });
   } catch (e) {
-    // writeStreamAtomic only rejects before publishing, so the prepared book
-    // was never published and can be discarded. The original file and the
-    // session state (including unsaved edits) are kept as-is.
-    await discardPreparedBook(prepared);
+    if (suspended && book.recovery === suspended) {
+      getAppLogger().error("Book overwrite failed and the source could not be reopened: %s", e);
+      throw new HttpError(503, t.serverBookSourceUnavailable);
+    }
     throw e;
   }
 }
@@ -766,6 +840,16 @@ export async function saveBook(
         },
       });
     }
+  } catch (error) {
+    const cause = error as NodeJS.ErrnoException | undefined;
+    if (
+      requiresClosedRenameTarget() &&
+      cause?.syscall === "rename" &&
+      (cause.code === "EPERM" || cause.code === "EACCES" || cause.code === "EBUSY")
+    ) {
+      throw new HttpError(409, t.serverFileInUse);
+    }
+    throw error;
   } finally {
     destinationClaim?.release();
     // The session may have been switched to a new book by the overwrite save.

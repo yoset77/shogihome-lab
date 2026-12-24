@@ -168,8 +168,7 @@ describe("server/file/manage", () => {
     putFile(".hidden.kif", "hidden");
     fs.mkdirSync(path.join(tempKifuDir, "book.db.lock"));
     putFile("book.db.lock/internal.kif", "internal");
-    fs.symlinkSync(path.join(tempKifuDir, "game.KIF"), path.join(tempKifuDir, "alias.kif"));
-    fs.symlinkSync(path.join(tempKifuDir, "games"), path.join(tempKifuDir, "linked"));
+    fs.symlinkSync(path.join(tempKifuDir, "games"), path.join(tempKifuDir, "linked"), "junction");
 
     const listed = await listFiles();
     expect(listed.path).toBe("");
@@ -182,6 +181,30 @@ describe("server/file/manage", () => {
     for (const file of listed.files) expect(file.version).toBeTruthy();
 
     expect(await listFiles("games")).toEqual({ path: "games", directories: [], files: [] });
+  });
+
+  it("hides aliases and rejects deleting a file through an alias", async () => {
+    putFile("games/game.kif", "kifu");
+    const version = await versionOf("games/game.kif");
+    const games = path.join(tempKifuDir, "games");
+    const link = path.join(tempKifuDir, "alias.kif");
+    let alias = "alias.kif";
+    try {
+      fs.symlinkSync(path.join(games, "game.kif"), link);
+    } catch (error) {
+      // Windows without symlink privileges can still link the parent directory.
+      if (process.platform !== "win32" || (error as NodeJS.ErrnoException).code !== "EPERM") {
+        throw error;
+      }
+      fs.symlinkSync(games, link, "junction");
+      alias = "alias.kif/game.kif";
+    }
+    expect(fs.readFileSync(path.join(tempKifuDir, alias), "utf8")).toBe("kifu");
+    const listed = await listFiles();
+    expect(listed.files).toEqual([]);
+    expect(listed.directories).toEqual([{ name: "games", path: "games" }]);
+    expect((await deleteViaApi(alias, version)).status).toBe(403);
+    expect(await versionOf("games/game.kif")).toBe(version);
   });
 
   it("rejects direct listings through directories excluded by the name validator", async () => {
@@ -267,7 +290,7 @@ describe("server/file/manage", () => {
     fs.mkdirSync(path.join(tempKifuDir, "empty"));
     putFile("game.kif");
     fs.mkdirSync(path.join(tempKifuDir, "target"));
-    fs.symlinkSync(path.join(tempKifuDir, "target"), path.join(tempKifuDir, "alias"), "dir");
+    fs.symlinkSync(path.join(tempKifuDir, "target"), path.join(tempKifuDir, "alias"), "junction");
 
     for (const dir of ["../outside", "empty/.", "empty/", "bad:name", ".hidden", "folder.lock"]) {
       expect((await deleteDirectoryViaApi(dir)).status).toBe(403);
@@ -333,9 +356,6 @@ describe("server/file/manage", () => {
     expect((await renameViaApi("../outside.kif", "renamed.kif", version)).status).toBe(403);
     fs.mkdirSync(path.join(tempKifuDir, "folder.kif"));
     expect((await renameViaApi("folder.kif", "renamed.kif", "any-version")).status).toBe(403);
-
-    fs.symlinkSync(path.join(tempKifuDir, "game.kif"), path.join(tempKifuDir, "alias.kif"));
-    expect((await deleteViaApi("alias.kif", version)).status).toBe(403);
 
     expect(
       (
@@ -488,7 +508,7 @@ describe("server/file/manage", () => {
     putFile("kifu_index.db", "server index");
     putFile("game.kif", "kifu");
     const alias = path.join(os.tmpdir(), `shogihome-manage-alias-${Date.now()}`);
-    fs.symlinkSync(tempKifuDir, alias, "dir");
+    fs.symlinkSync(tempKifuDir, alias, "junction");
     try {
       expect(isServerInternalFilePath(path.join(alias, "analysis.db"), internal)).toBe(true);
       const listed = await listManagedFiles(tempKifuDir, "", internal);
@@ -829,6 +849,16 @@ describe("server/file/manage", () => {
     try {
       expect(await openBook(session, source, { onTheFlyThresholdMB: 0.000001 })).toBe("on-the-fly");
       await saveBook(session, alias);
+      const failure = new Error("rename failed");
+      const rename = vi.spyOn(fs.promises, "rename").mockRejectedValueOnce(failure);
+      try {
+        await expect(saveBook(session, source)).rejects.toBe(failure);
+      } finally {
+        rename.mockRestore();
+      }
+      expect(isPathProtected("fly-return-source.db")).toBe(true);
+      expect(isPathProtected("fly-return-alias.db")).toBe(true);
+
       await saveBook(session, source);
 
       expect(isPathProtected("fly-return-source.db")).toBe(true);

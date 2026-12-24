@@ -705,6 +705,7 @@ export type Texts = {
   serverInvalidDestination: string;
   serverFileExists: string;
   serverBookSessionExpired: string;
+  serverBookSourceUnavailable: string;
   serverBookImportLimit: string;
   serverBookImportBusy: string;
   serverBookNotOrdered: string;

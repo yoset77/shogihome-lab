@@ -754,6 +754,8 @@ export const en: Texts = {
   serverInvalidDestination: "Invalid destination",
   serverFileExists: "File already exists",
   serverBookSessionExpired: "Book session expired; reopen the book",
+  serverBookSourceUnavailable:
+    "Cannot reopen the original book file. Your edits are still in this session. Try again when the original file is available.",
   serverBookImportLimit: "Book import limit exceeded",
   serverBookImportBusy: "Another book import is running",
   serverBookNotOrdered: "Book is not ordered by position",

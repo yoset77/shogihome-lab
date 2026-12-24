@@ -733,6 +733,8 @@ export const zh_tw: Texts = {
   serverInvalidDestination: "儲存位置無效。",
   serverFileExists: "檔案已存在。",
   serverBookSessionExpired: "定跡工作階段已過期，請重新開啟。",
+  serverBookSourceUnavailable:
+    "無法重新開啟原始定跡檔案。編輯內容仍保留在此工作階段中。請在原始檔案可用時再試。",
   serverBookImportLimit: "定跡匯入已超過上限。",
   serverBookImportBusy: "另一個定跡正在匯入。",
   serverBookNotOrdered: "定跡未依局面順序排列。",
