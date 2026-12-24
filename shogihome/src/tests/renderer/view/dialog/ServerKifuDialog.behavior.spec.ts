@@ -77,6 +77,7 @@ describe("ServerKifuDialog search result behavior", () => {
     state.searchStrategy.value = "";
     state.searchOutcome.value = "";
     state.lastExecutedSearch.value = { sfen: state.searchRecord.value.position.sfen };
+    state.sfenExportJob.value = undefined;
     state.searchResultCount.value = 4;
     state.searchResults.value = ["☗７六歩", "投了", "", null].map((next_move, id) => ({
       id,
@@ -99,6 +100,7 @@ describe("ServerKifuDialog search result behavior", () => {
     state.searchResults.value = [];
     state.searchResultCount.value = 0;
     state.lastExecutedSearch.value = undefined;
+    state.sfenExportJob.value = undefined;
     state.keyword.value = "";
     state.player1.value = "";
     state.player2.value = "";
@@ -508,6 +510,32 @@ describe("ServerKifuDialog search result behavior", () => {
     expect(wrapper.findComponent({ name: "SfenExportDialog" }).exists()).toBe(false);
     expect(state.searchResults.value).toHaveLength(4);
     expect(closeModalDialog).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
+  it("keeps an in-progress SFEN export reachable after search results are cleared", async () => {
+    const state = useServerKifuStore();
+    state.searchResults.value = [];
+    state.searchResultCount.value = 0;
+    state.lastExecutedSearch.value = undefined;
+    state.sfenExportJob.value = {
+      jobId: "job-1",
+      state: "running",
+      outputPath: "kifu.sfen",
+      totalFiles: 2,
+      processedFiles: 1,
+      exportedLines: 10,
+      failedFiles: 0,
+    };
+    const wrapper = mountDialog();
+    await flushPromises();
+
+    const progressButton = wrapper
+      .findAll(".results-tools button")
+      .find((button) => button.text() === t.convertingToSfen);
+    expect(progressButton).toBeDefined();
+    await progressButton!.trigger("click");
+    expect(wrapper.findComponent({ name: "SfenExportDialog" }).exists()).toBe(true);
     wrapper.unmount();
   });
 });

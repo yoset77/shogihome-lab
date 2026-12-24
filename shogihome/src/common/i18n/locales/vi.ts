@@ -763,6 +763,27 @@ export const vi: Texts = {
   duplicateUploadFileNames: (names: string) =>
     `Tên lưu phải khác nhau. Hãy đổi tên các tệp trùng nhau.\n${names}`,
   unsupportedUploadFiles: (names: string) => `Định dạng tệp không được hỗ trợ.\n${names}`,
+  serverFileManagement: "Quản lý tệp máy chủ",
+  serverFileManagementShort: "Tệp máy chủ",
+  renameServerFile: "Đổi tên",
+  serverFileKindKifu: "Kỳ phổ",
+  serverFileKindBook: "Định thức",
+  serverFileKindSfen: "SFEN",
+  deleteServerFileConfirm: (path: string) =>
+    `Sẽ xóa tệp sau. Không thể hoàn tác thao tác này.\n${path}`,
+  serverFileRenameUnchanged: "Tên tệp không thay đổi.",
+  serverFileChanged: "Tệp đã thay đổi. Hãy tải lại danh sách và thử lại.",
+  serverFileChangedConfirm: "Tệp đã thay đổi. Hãy kiểm tra danh sách mới nhất và thử lại.",
+  serverBookInUse: "Định thức này đang được sử dụng. Hãy đóng định thức rồi thử lại.",
+  serverFileInUse:
+    "Tệp đang được sử dụng. Hãy đóng ứng dụng hoặc màn hình đang dùng tệp rồi thử lại.",
+  serverFileLockConflict: "Thao tác xung đột với xử lý khác. Hãy đợi một chút rồi thử lại.",
+  serverFileRenameUnsupported: "Môi trường này không thể đổi tên tệp an toàn.",
+  serverFileRenameIncomplete:
+    "Không thể hoàn tất việc đổi tên. Hãy kiểm tra cả tệp tên cũ và tệp tên mới.",
+  serverFileRenamed: (path: string) => `Đã đổi tên tệp: ${path}`,
+  serverFileDeleted: (path: string) => `Đã xóa tệp: ${path}`,
+  serverFileListEmpty: "Không có tệp được quản lý trong thư mục này.",
   search: "Tìm kiếm",
   analysisDBSearchTimedOut: "Đã hết thời gian tìm kiếm cơ sở dữ liệu phân tích.",
   analysisDBSearchFailed: "Tìm kiếm cơ sở dữ liệu phân tích thất bại.",

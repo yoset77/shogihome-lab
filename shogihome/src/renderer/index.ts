@@ -35,10 +35,14 @@ import { UIMode } from "@/common/settings/app";
 // eslint-disable-next-line import-x/no-unresolved
 import { registerSW } from "virtual:pwa-register";
 import { setupPwaUpdates } from "@/renderer/webapp/update";
+import { useBookStore } from "@/renderer/store/book";
 
 api.log(LogLevel.INFO, `start renderer process: APP_VERSION=${appInfo.appVersion}`);
 useStore().prepareJobNavigation();
-window.addEventListener("pagehide", () => useStore().suspendJobs());
+window.addEventListener("pagehide", () => {
+  useBookStore().releaseSessionsOnUnload();
+  useStore().suspendJobs();
+});
 window.addEventListener("pageshow", (event) => {
   if (event.persisted) window.location.reload();
 });

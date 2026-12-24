@@ -3,7 +3,6 @@ import {
   getServerFileKind,
   isValidServerEntryName,
   type ServerDirectoryEntry,
-  type ServerDirectoryList,
   type ServerFileUploadResult,
 } from "@/common/file/upload";
 import { t } from "@/common/i18n";
@@ -37,9 +36,6 @@ export interface ServerFileUploadBatchResult {
 
 const destinationPath = (directory: string, fileName: string) =>
   normalizePath(directory ? `${directory}/${fileName}` : fileName);
-
-export const listUploadDirectories = (directory = ""): Promise<ServerDirectoryList> =>
-  api.listServerDirectories(directory);
 
 export const createUploadDirectory = (
   parent: string,

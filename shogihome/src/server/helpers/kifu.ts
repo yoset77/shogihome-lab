@@ -136,6 +136,22 @@ export interface KifuDirectoryEntry {
 
 export type KifuFileEvent = "add" | "change" | "unlink" | "unlinkDir";
 
+/**
+ * Returns the on-disk relative path with its canonical directory and file name
+ * casing. Uses native realpath so case-insensitive filesystems report the case
+ * that the file listing and management APIs use.
+ */
+export const getCanonicalRelativePath = (baseDir: string, fullPath: string): string | null => {
+  try {
+    const realBaseDir = fs.realpathSync.native(baseDir);
+    const realFullPath = fs.realpathSync.native(fullPath);
+    if (!isWithinBaseDirectory(realBaseDir, realFullPath)) return null;
+    return normalizePath(path.relative(realBaseDir, realFullPath));
+  } catch {
+    return null;
+  }
+};
+
 export const resolveKifuDirectory = (baseDir: string, relPath: string): string | null => {
   const segments = relPath ? normalizePath(relPath).split("/") : [];
   if (

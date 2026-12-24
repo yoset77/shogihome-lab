@@ -35,7 +35,16 @@ import {
   type ServerDirectoryList,
   type ServerFileUploadResult,
 } from "@/common/file/upload";
-import { saveWithOverwriteConfirmation } from "@/renderer/helpers/server_save";
+import type {
+  ServerFileDeleteResult,
+  ServerFileRenameRequest,
+  ServerFileRenameResult,
+  ServerManagedFileList,
+} from "@/common/file/manage";
+import {
+  saveWithOverwriteConfirmation,
+  sendWithOverwriteConfirmation,
+} from "@/renderer/helpers/server_save";
 import { generateSessionId } from "@/renderer/helpers/unique";
 import { useFileSaveStore } from "@/renderer/store/fileSave";
 import { toJpeg, toPng } from "html-to-image";
@@ -88,12 +97,19 @@ const apiOptions = (options: {
   sessionId?: string;
   headers?: Record<string, string>;
   body?: BodyInit;
+  keepalive?: boolean;
 }) =>
   createApiRequestOptions({
     timeoutMs: options.timeoutMs,
     bookSessionId: options.sessionId,
     headers: options.headers,
-    init: options.body === undefined ? undefined : { body: options.body },
+    init:
+      options.body === undefined && !options.keepalive
+        ? undefined
+        : {
+            ...(options.body === undefined ? {} : { body: options.body }),
+            ...(options.keepalive ? { keepalive: true } : {}),
+          },
   });
 
 async function exportCapture(
@@ -449,15 +465,18 @@ export const webAPI: Bridge = {
       );
     return saveWithOverwriteConfirmation(send, relPath, overwriteCurrent);
   },
-  async closeBookSession(sessionId: string): Promise<void> {
-    const response = await apiClient.api.book.close.$post(undefined, apiOptions({ sessionId }));
+  async closeBookSession(sessionId: string | undefined): Promise<void> {
+    const response = await apiClient.api.book.close.$post(
+      undefined,
+      apiOptions({ sessionId, keepalive: true }),
+    );
     if (!response.ok) {
       throw new Error(await response.text());
     }
   },
-  async clearBook(sessionId?: string, format?: string): Promise<void> {
+  async clearBook(sessionId?: string, format?: string, preserveTarget = false): Promise<void> {
     const response = await apiClient.api.book.clear.$post(
-      { query: { format } },
+      { query: { format, preserveTarget: String(preserveTarget) } },
       apiOptions({ sessionId }),
     );
     if (!response.ok) {
@@ -654,6 +673,19 @@ export const webAPI: Bridge = {
       ),
     );
   },
+  async listServerManagedFiles(directory?: string): Promise<ServerManagedFileList> {
+    return await parseJsonResponse(
+      await apiClient.api.kifu.files.$get({ query: { dir: directory ?? "" } }),
+    );
+  },
+  async renameServerManagedFile(request: ServerFileRenameRequest): Promise<ServerFileRenameResult> {
+    return await parseJsonResponse(await apiClient.api.kifu.rename.$post({ json: request }));
+  },
+  async deleteServerManagedFile(path: string, version: string): Promise<ServerFileDeleteResult> {
+    return await parseJsonResponse(
+      await apiClient.api.kifu.delete.$delete({ query: { path, version } }),
+    );
+  },
   async searchServerKifu(
     params: KifuSearchQuery & { limit?: number; offset?: number },
   ): Promise<KifuSearchResult[]> {
@@ -712,7 +744,11 @@ export const webAPI: Bridge = {
   async listServerPosition(): Promise<string[]> {
     return await parseJsonResponse(await apiClient.api.sfen.list.$get());
   },
-  async saveServerKifu(path: string, data: Uint8Array, overwriteCurrent = false): Promise<boolean> {
+  async saveServerKifu(
+    path: string,
+    data: Uint8Array,
+    overwriteCurrent = false,
+  ): Promise<string | undefined> {
     const send = (overwrite: boolean) =>
       apiClient.api.kifu.save.$post(
         { query: { path, overwrite: String(overwrite) } },
@@ -721,6 +757,12 @@ export const webAPI: Bridge = {
           body: data as unknown as BodyInit,
         }),
       );
-    return saveWithOverwriteConfirmation(send, path, overwriteCurrent);
+    const response = await sendWithOverwriteConfirmation(send, path, overwriteCurrent);
+    if (!response) return undefined;
+    const result = await parseJsonResponse<{ path?: unknown }>(response);
+    if (typeof result.path !== "string" || !result.path) {
+      throw new Error(t.serverInvalidDestination);
+    }
+    return result.path;
   },
 };

@@ -2258,7 +2258,7 @@ describe("store/index", () => {
     mockAPI.openRecord.mockResolvedValue(
       new Uint8Array(convert(sampleKIF, { type: "arraybuffer", to: "SJIS" })),
     );
-    mockAPI.saveServerKifu.mockResolvedValue(true);
+    mockAPI.saveServerKifu.mockResolvedValue("games/sample.kif");
     const store = createStore();
     await store.openRecord("server://games/sample.kif");
 
@@ -2277,10 +2277,22 @@ describe("store/index", () => {
     ]);
   });
 
+  it("saveRecord uses the canonical path returned by the server for tracking and history", async () => {
+    mockAPI.openRecord.mockResolvedValue(new TextEncoder().encode(sampleKIF));
+    mockAPI.saveServerKifu.mockResolvedValue("Games/sample.kif");
+    const store = createStore();
+    await store.openRecord("server://games/sample.kif");
+
+    await store.saveRecord({ path: "server://games/sample.kif" });
+
+    expect(store.serverKifuPath).toBe("Games/sample.kif");
+    expect(mockAPI.addRecordFileHistory).toHaveBeenLastCalledWith("server://Games/sample.kif");
+  });
+
   it("saveRecord/does not treat the previous server path as current after a paste", async () => {
     mockAPI.openRecord.mockResolvedValue(new TextEncoder().encode(sampleKIF));
     mockAPI.showSaveRecordDialog.mockResolvedValue("");
-    mockAPI.saveServerKifu.mockResolvedValue(false);
+    mockAPI.saveServerKifu.mockResolvedValue(undefined);
     const store = createStore();
     const original = "server://games/original.kifu";
     await store.openRecord(original);
@@ -2307,14 +2319,14 @@ describe("store/index", () => {
 
   it("saveRecord/does not mark a replacement as saved when a previous save completes", async () => {
     mockAPI.openRecord.mockResolvedValue(new TextEncoder().encode(sampleKIF));
-    const write = Promise.withResolvers<boolean>();
+    const write = Promise.withResolvers<string | undefined>();
     mockAPI.saveServerKifu.mockReturnValue(write.promise);
     const store = createStore();
     await store.openRecord("server://games/original.kifu");
 
     const saving = store.saveRecord({ overwrite: true });
     store.pasteRecord("position startpos moves 7g7f");
-    write.resolve(true);
+    write.resolve("games/original.kifu");
     await saving;
 
     expect(store.record.length).toBe(1);
@@ -2342,7 +2354,7 @@ describe("store/index", () => {
     mockAPI.openRecord.mockResolvedValue(
       new Uint8Array(convert(sampleKIF, { type: "arraybuffer", to: "SJIS" })),
     );
-    mockAPI.saveServerKifu.mockResolvedValue(true);
+    mockAPI.saveServerKifu.mockResolvedValue("games/other.kif");
     const store = createStore();
     await store.openRecord("server://games/original.kif");
 
@@ -2380,7 +2392,7 @@ describe("store/index", () => {
     mockAPI.openRecord.mockResolvedValue(
       new Uint8Array(convert(sampleKIF, { type: "arraybuffer", to: "SJIS" })),
     );
-    mockAPI.saveServerKifu.mockResolvedValue(false);
+    mockAPI.saveServerKifu.mockResolvedValue(undefined);
     const store = createStore();
     await store.openRecord("server://games/original.kif");
     store.doMove(store.record.position.createMoveByUSI("2g2f")!);

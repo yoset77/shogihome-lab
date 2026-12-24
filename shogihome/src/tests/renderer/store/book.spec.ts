@@ -416,6 +416,40 @@ describe("store/book", () => {
     expect(mockAPI.closeBook).toHaveBeenCalledWith("first");
   });
 
+  it("releases all owned sessions on unload without waiting for failures", async () => {
+    mockAPI.openBookAsNewSession.mockResolvedValueOnce("first").mockResolvedValueOnce("second");
+    mockAPI.searchBookMoves.mockResolvedValue([]);
+    mockAPI.closeBook.mockRejectedValueOnce(new Error("close failed"));
+    mockAPI.closeBook.mockResolvedValueOnce(undefined);
+    const store = new BookStore(new Record());
+    await store.openBook("server://first.db");
+    await store.openBook("server://second.db");
+
+    store.releaseSessionsOnUnload();
+    await Promise.resolve();
+
+    expect(mockAPI.closeBook).toHaveBeenCalledTimes(2);
+    expect(mockAPI.closeBook).toHaveBeenNthCalledWith(1, "first");
+    expect(mockAPI.closeBook).toHaveBeenNthCalledWith(2, "second");
+  });
+
+  it.each([false, true])(
+    "releases the default session on unload (new book already closed: %s)",
+    async (closed) => {
+      mockAPI.clearBook.mockResolvedValue(undefined);
+      mockAPI.searchBookMoves.mockResolvedValue([]);
+      const store = new BookStore(new Record());
+      await store.activateNewBook();
+      if (closed) await store.closeNewBook();
+      expect(store.isNewBookOpen).toBe(!closed);
+      expect(mockAPI.closeBook).not.toHaveBeenCalled();
+
+      store.releaseSessionsOnUnload();
+
+      expect(mockAPI.closeBook).toHaveBeenCalledExactlyOnceWith(undefined);
+    },
+  );
+
   it("keeps a session open when closing it fails", async () => {
     mockAPI.openBookAsNewSession.mockResolvedValueOnce("first");
     mockAPI.searchBookMoves.mockResolvedValue([]);
@@ -452,14 +486,15 @@ describe("store/book", () => {
   ])("sends the format of the opened book when resetting it (%s)", async (path, format) => {
     mockAPI.openBookAsNewSession.mockResolvedValueOnce("first");
     mockAPI.searchBookMoves.mockResolvedValue([]);
-    mockAPI.clearBook.mockResolvedValue(undefined);
+    mockAPI.resetBook.mockResolvedValue(undefined);
     const store = new BookStore(new Record());
     await store.openBook(path);
 
     store.reset();
     useConfirmationStore().ok();
 
-    await vi.waitFor(() => expect(mockAPI.clearBook).toHaveBeenCalledWith("first", format));
+    await vi.waitFor(() => expect(mockAPI.resetBook).toHaveBeenCalledWith("first", format));
+    expect(mockAPI.clearBook).not.toHaveBeenCalled();
     expect(store.books).toHaveLength(1);
   });
 
@@ -479,6 +514,41 @@ describe("store/book", () => {
       "server://first.db",
       "server://second.db",
     ]);
+  });
+
+  it("can reinitialize a new book without requesting a preserved file target", async () => {
+    await useAppSettings().updateAppSettings({ defaultBookFormat: "sbk" });
+    mockAPI.clearBook.mockResolvedValue(undefined);
+    mockAPI.searchBookMoves.mockResolvedValue([]);
+    const store = new BookStore(new Record());
+    await store.activateNewBook();
+    store.activeBook.markUnsaved();
+    mockAPI.clearBook.mockClear();
+
+    store.reset();
+    useConfirmationStore().ok();
+
+    await vi.waitFor(() => expect(store.hasUnsavedBooks).toBe(false));
+    expect(mockAPI.clearBook).toHaveBeenCalledWith(undefined, "sbk");
+    expect(mockAPI.resetBook).not.toHaveBeenCalled();
+  });
+
+  it("keeps a file-bound book intact when its reset fails after expiry", async () => {
+    mockAPI.openBookAsNewSession.mockResolvedValueOnce("expired");
+    mockAPI.searchBookMoves.mockResolvedValue([]);
+    mockAPI.resetBook.mockRejectedValueOnce(new Error(t.serverBookSessionExpired));
+    const store = new BookStore(new Record());
+    await store.openBook("server://expired.db");
+
+    store.reset();
+    useConfirmationStore().ok();
+
+    await vi.waitFor(() =>
+      expect(useErrorStore().errors).toEqual([{ message: t.serverBookSessionExpired, count: 1 }]),
+    );
+    expect(store.path).toBe("server://expired.db");
+    expect(store.hasUnsavedBooks).toBe(false);
+    expect(mockAPI.clearBook).not.toHaveBeenCalled();
   });
 
   it.each(["expired", "available"])(
@@ -529,6 +599,7 @@ describe("store/book", () => {
 
     expect(mockAPI.saveBook).toHaveBeenCalledWith("server://new.db", undefined, false);
     expect(mockAPI.clearBook).toHaveBeenLastCalledWith(undefined, "yane2016");
+    expect(mockAPI.resetBook).not.toHaveBeenCalled();
     expect(store.activeBookId).toBe("promoted");
     expect(store.path).toBe("server://new.db");
   });

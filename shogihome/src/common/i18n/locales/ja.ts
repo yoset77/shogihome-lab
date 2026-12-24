@@ -762,6 +762,27 @@ export const ja: Texts = {
   duplicateUploadFileNames: (names: string) =>
     `保存名が重複しています。それぞれ異なる名前を指定してください。\n${names}`,
   unsupportedUploadFiles: (names: string) => `対応していないファイル形式です。\n${names}`,
+  serverFileManagement: "サーバーファイル管理",
+  serverFileManagementShort: "ファイル管理",
+  renameServerFile: "リネーム",
+  serverFileKindKifu: "棋譜",
+  serverFileKindBook: "定跡",
+  serverFileKindSfen: "SFEN",
+  deleteServerFileConfirm: (path: string) =>
+    `次のファイルを削除します。この操作は元に戻せません。\n${path}`,
+  serverFileRenameUnchanged: "ファイル名が変更されていません。",
+  serverFileChanged: "ファイルが変更されました。一覧を再読み込みしてください。",
+  serverFileChangedConfirm:
+    "ファイルが変更されました。最新の一覧で内容を確認して再試行してください。",
+  serverBookInUse: "この定跡は使用中です。定跡を閉じてから再試行してください。",
+  serverFileInUse: "ファイルが使用中です。使用中のアプリや画面を閉じてから再試行してください。",
+  serverFileLockConflict: "ほかの処理と競合しました。しばらくしてから再試行してください。",
+  serverFileRenameUnsupported: "この環境では安全に名前を変更できません。",
+  serverFileRenameIncomplete:
+    "名前の変更を完了できませんでした。元のファイルと新しい名前のファイルの両方を確認してください。",
+  serverFileRenamed: (path: string) => `ファイル名を変更しました: ${path}`,
+  serverFileDeleted: (path: string) => `ファイルを削除しました: ${path}`,
+  serverFileListEmpty: "このフォルダに管理対象のファイルはありません。",
   search: "検索",
   analysisDBSearchTimedOut: "DB検索がタイムアウトしました。",
   analysisDBSearchFailed: "DB検索に失敗しました。",

@@ -8,6 +8,7 @@ import type { GameSaveOptions } from "@/common/game/protocol";
 import { KIFU_DIR } from "@/server/config";
 import {
   clearKifuListCache,
+  getCanonicalRelativePath,
   resolveKifuPath,
   resolveKifuDirectory,
   resolveWritableKifuPath,
@@ -51,6 +52,8 @@ export async function saveGameRecord(
   suffix: string,
 ): Promise<string> {
   const directory = validateGameSaveDirectory(options.directory);
+  const kifuDir = KIFU_DIR;
+  if (!kifuDir) throw new HttpError(400, t.gameInvalid);
   const record = restoreRecord(source).record;
   const name = generateRecordFileName(record, {
     template: options.template,
@@ -67,7 +70,7 @@ export async function saveGameRecord(
         ? name
         : `${name.slice(0, -options.format.length)}_${suffix}_${index}${options.format}`;
     const relative = directory ? `${directory}/${filename}` : filename;
-    const target = KIFU_DIR && resolveWritableKifuPath(KIFU_DIR, "kifu", relative);
+    const target = resolveWritableKifuPath(kifuDir, "kifu", relative);
     if (!target) throw new Error("Invalid game save path");
     try {
       await writeStreamAtomic(
@@ -79,13 +82,13 @@ export async function saveGameRecord(
         {
           overwrite: false,
           beforePublish: async () => {
-            if (resolveWritableKifuPath(KIFU_DIR!, "kifu", relative) !== target)
+            if (resolveWritableKifuPath(kifuDir, "kifu", relative) !== target)
               throw new Error("Game save path changed");
           },
           onPublished: clearKifuListCache,
         },
       );
-      return path.posix.normalize(relative);
+      return getCanonicalRelativePath(kifuDir, target) ?? path.posix.normalize(relative);
     } catch (error) {
       // A concurrently saving game may still hold this candidate's lock.
       if (!["EEXIST", "ELOCKED"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;

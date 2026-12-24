@@ -50,6 +50,7 @@ vi.mock("@/server/book/index.js", () => {
     clearBook: vi.fn((session: number) => {
       sessions.delete(session);
     }),
+    resetBook: vi.fn(),
     getBookFormat: vi.fn(() => "sbk"),
     updateBookMove: vi.fn(),
     updateBookMoves: vi.fn(),
@@ -400,7 +401,7 @@ describe("Book Session API", () => {
     expect(initialized.headers.get("Cache-Control")).toBe("no-store");
   });
 
-  it("should preserve the book format when clearing a session", async () => {
+  it("should clear a session and release its target by default", async () => {
     const response = await requestApp(app, "POST", "/api/book/clear", {
       host,
       headers: { "X-Book-Session-Id": "clear-client" },
@@ -409,26 +410,61 @@ describe("Book Session API", () => {
     expect(response.status).toBe(200);
     const session = vi.mocked(bookAPI.getBookFormat).mock.calls[0][0];
     expect(bookAPI.clearBook).toHaveBeenCalledWith(session, "sbk");
+    expect(bookAPI.resetBook).not.toHaveBeenCalled();
   });
 
-  it("should initialize a session with the requested format when clearing", async () => {
-    const response = await requestApp(app, "POST", "/api/book/clear?format=ybb", {
+  it("should preserve the book format and target when resetting a session", async () => {
+    const session = bookSessionManager.get("reset-client", true);
+    const response = await requestApp(app, "POST", "/api/book/clear?preserveTarget=true", {
       host,
-      headers: { "X-Book-Session-Id": "clear-format-client" },
+      headers: { "X-Book-Session-Id": "reset-client" },
     });
 
     expect(response.status).toBe(200);
-    expect(bookAPI.clearBook).toHaveBeenCalledWith(expect.any(Number), "ybb");
+    expect(bookAPI.resetBook).toHaveBeenCalledWith(session, "sbk");
+    expect(bookAPI.clearBook).not.toHaveBeenCalled();
   });
 
-  it("should reject an invalid format when clearing", async () => {
-    const response = await requestApp(app, "POST", "/api/book/clear?format=invalid", {
+  it("rejects a reset after expiry and allows explicit initialization of a new book", async () => {
+    const id = "expired-reset-client";
+    const headers = { "X-Book-Session-Id": id };
+    bookSessionManager.get(id, true);
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 25 * 60 * 60 * 1000);
+    try {
+      bookSessionManager.cleanup();
+      await vi.waitFor(() => expect(bookSessionManager.has(id)).toBe(false));
+    } finally {
+      clock.mockRestore();
+    }
+    const reset = await requestApp(app, "POST", "/api/book/clear?format=ybb&preserveTarget=true", {
+      host,
+      headers,
+    });
+    expect(reset.status).toBe(410);
+    expect(reset.textBody).toBe(t.serverBookSessionExpired);
+    expect(bookSessionManager.has(id)).toBe(false);
+    expect(bookAPI.resetBook).not.toHaveBeenCalled();
+
+    const clear = await requestApp(app, "POST", "/api/book/clear?format=ybb", { host, headers });
+    expect(clear.status).toBe(200);
+    expect(bookAPI.clearBook).toHaveBeenCalledWith(bookSessionManager.get(id), "ybb");
+    bookSessionManager.close(id);
+  });
+
+  it("should reject invalid clear options", async () => {
+    const invalidFormat = await requestApp(app, "POST", "/api/book/clear?format=invalid", {
       host,
       headers: { "X-Book-Session-Id": "clear-invalid-client" },
     });
+    expect(invalidFormat.status).toBe(400);
 
-    expect(response.status).toBe(400);
+    const invalidPreserve = await requestApp(app, "POST", "/api/book/clear?preserveTarget=yes", {
+      host,
+      headers: { "X-Book-Session-Id": "clear-preserve-invalid-client" },
+    });
+    expect(invalidPreserve.status).toBe(400);
     expect(bookAPI.clearBook).not.toHaveBeenCalled();
+    expect(bookAPI.resetBook).not.toHaveBeenCalled();
   });
 
   it("should ignore client-provided on-the-fly threshold", async () => {

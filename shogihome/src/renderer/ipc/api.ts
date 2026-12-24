@@ -18,6 +18,12 @@ import type {
   ServerDirectoryList,
   ServerFileUploadResult,
 } from "@/common/file/upload";
+import type {
+  ServerFileDeleteResult,
+  ServerFileRenameRequest,
+  ServerFileRenameResult,
+  ServerManagedFileList,
+} from "@/common/file/manage";
 import { RecordFileFormat, KifuSearchResult, KifuListEntry } from "@/common/file/record";
 import type { Bridge, PickedRecordFile } from "./bridge.js";
 import {
@@ -71,8 +77,9 @@ export interface API {
   openBookAsNewSession(path: string, options: BookLoadingOptions): Promise<string>;
   getBookFilterCapabilities(path: string): Promise<BookFilterCapabilities>;
   saveBook(path: string, sessionId?: string, overwriteCurrent?: boolean): Promise<boolean>;
-  closeBook(sessionId: string): Promise<void>;
+  closeBook(sessionId: string | undefined): Promise<void>;
   clearBook(sessionId?: string, format?: BookFormat): Promise<void>;
+  resetBook(sessionId?: string, format?: BookFormat): Promise<void>;
   searchBookMoves(sfen: string, sessionId?: string): Promise<BookMove[]>;
   searchBookMovesBatch(
     sfens: string[],
@@ -100,6 +107,9 @@ export interface API {
   listServerDirectories(dir?: string): Promise<ServerDirectoryList>;
   createServerDirectory(parent: string, name: string): Promise<ServerDirectoryEntry>;
   uploadServerFile(path: string, file: File, overwrite?: boolean): Promise<ServerFileUploadResult>;
+  listServerManagedFiles(directory?: string): Promise<ServerManagedFileList>;
+  renameServerManagedFile(request: ServerFileRenameRequest): Promise<ServerFileRenameResult>;
+  deleteServerManagedFile(path: string, version: string): Promise<ServerFileDeleteResult>;
   searchServerKifu(params: {
     sfen?: string;
     keyword?: string;
@@ -124,7 +134,11 @@ export interface API {
   }>;
   listServerBook(): Promise<string[]>;
   listServerPosition(): Promise<string[]>;
-  saveServerKifu(path: string, data: Uint8Array, overwriteCurrent?: boolean): Promise<boolean>;
+  saveServerKifu(
+    path: string,
+    data: Uint8Array,
+    overwriteCurrent?: boolean,
+  ): Promise<string | undefined>;
 }
 
 export const appInfo: AppInfo = {
@@ -200,11 +214,14 @@ const api: API = {
     }
     return bridge.saveBook(path, sessionId, overwriteCurrent);
   },
-  async closeBook(sessionId: string): Promise<void> {
+  async closeBook(sessionId: string | undefined): Promise<void> {
     return bridge.closeBookSession(sessionId);
   },
   async clearBook(sessionId?: string, format?: BookFormat): Promise<void> {
     return bridge.clearBook(sessionId, format);
+  },
+  async resetBook(sessionId?: string, format?: BookFormat): Promise<void> {
+    return bridge.clearBook(sessionId, format, true);
   },
   async searchBookMoves(sfen: string, sessionId?: string): Promise<BookMove[]> {
     return JSON.parse(await bridge.searchBookMoves(sfen, sessionId));
@@ -263,6 +280,15 @@ const api: API = {
   uploadServerFile(path: string, file: File, overwrite?: boolean): Promise<ServerFileUploadResult> {
     return bridge.uploadServerFile(path, file, overwrite);
   },
+  listServerManagedFiles(directory?: string): Promise<ServerManagedFileList> {
+    return bridge.listServerManagedFiles(directory);
+  },
+  renameServerManagedFile(request: ServerFileRenameRequest): Promise<ServerFileRenameResult> {
+    return bridge.renameServerManagedFile(request);
+  },
+  deleteServerManagedFile(path: string, version: string): Promise<ServerFileDeleteResult> {
+    return bridge.deleteServerManagedFile(path, version);
+  },
   async searchServerKifu(
     params: KifuSearchQuery & { limit?: number; offset?: number },
   ): Promise<KifuSearchResult[]> {
@@ -299,7 +325,11 @@ const api: API = {
   async listServerPosition(): Promise<string[]> {
     return await bridge.listServerPosition();
   },
-  saveServerKifu(path: string, data: Uint8Array, overwriteCurrent = false): Promise<boolean> {
+  saveServerKifu(
+    path: string,
+    data: Uint8Array,
+    overwriteCurrent = false,
+  ): Promise<string | undefined> {
     return bridge.saveServerKifu(path, data, overwriteCurrent);
   },
 };

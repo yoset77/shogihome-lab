@@ -92,7 +92,7 @@ describe("renderer/ipc/web", () => {
             : webAPI.saveServerKifu("other.kif", new Uint8Array([1]));
         await vi.waitFor(() => expect(confirmation.message).toContain("other."));
         confirmation.cancel();
-        await expect(result).resolves.toBe(false);
+        await expect(result).resolves.toBe(kind === "book" ? false : undefined);
         expect(request).toHaveBeenCalledOnce();
       } finally {
         confirmation.cancel();
@@ -139,17 +139,17 @@ describe("renderer/ipc/web", () => {
     const request = vi
       .fn()
       .mockResolvedValueOnce(new Response("exists", { status: 409 }))
-      .mockResolvedValueOnce(new Response("ok", { status: 200 }));
+      .mockResolvedValueOnce(Response.json({ path: "Games/existing.kif" }));
     vi.stubGlobal("fetch", request);
     const confirmation = useConfirmationStore();
     try {
-      const saving = webAPI.saveServerKifu("existing.kif", new Uint8Array([1, 2]));
+      const saving = webAPI.saveServerKifu("games/existing.kif", new Uint8Array([1, 2]));
       await vi.waitFor(() =>
-        expect(confirmation.message).toBe(t.overwriteUploadConflicts("existing.kif")),
+        expect(confirmation.message).toBe(t.overwriteUploadConflicts("games/existing.kif")),
       );
       expect(request).toHaveBeenCalledOnce();
       confirmation.ok();
-      await expect(saving).resolves.toBe(true);
+      await expect(saving).resolves.toBe("Games/existing.kif");
       expect(request).toHaveBeenCalledTimes(2);
       expect(new URL(request.mock.calls[0][0] as string).searchParams.get("overwrite")).toBe(
         "false",
@@ -164,11 +164,13 @@ describe("renderer/ipc/web", () => {
   });
 
   it("overwrites the currently open record without asking again", async () => {
-    const request = vi.fn().mockResolvedValue(new Response("ok", { status: 200 }));
+    const request = vi.fn().mockResolvedValue(Response.json({ path: "current.kif" }));
     vi.stubGlobal("fetch", request);
     const confirm = vi.spyOn(useConfirmationStore(), "ask");
     try {
-      await webAPI.saveServerKifu("current.kif", new Uint8Array([1]), true);
+      await expect(webAPI.saveServerKifu("current.kif", new Uint8Array([1]), true)).resolves.toBe(
+        "current.kif",
+      );
       expect(confirm).not.toHaveBeenCalled();
       expect(request).toHaveBeenCalledOnce();
       expect(new URL(request.mock.calls[0][0] as string).searchParams.get("overwrite")).toBe(
@@ -233,7 +235,7 @@ describe("renderer/ipc/web", () => {
     const request = vi.fn(async (_url: string, init: RequestInit) => {
       if (init.method === "POST") {
         stored = new TextDecoder().decode(init.body as Uint8Array);
-        return new Response("ok");
+        return Response.json({ path });
       }
       return new Response(stored);
     });
@@ -243,7 +245,7 @@ describe("renderer/ipc/web", () => {
     try {
       expect(await open()).toBe("before-save");
       expect(await webAPI.saveServerKifu(path, new TextEncoder().encode("after-save"), true)).toBe(
-        true,
+        path,
       );
       expect(await open()).toBe("after-save");
       stored = "external-edit";
@@ -285,6 +287,33 @@ describe("renderer/ipc/web", () => {
       expect(new Headers(secondInit.headers).get("X-Book-Session-Id")).toBe("active-book");
       expect(firstInit.cache).toBe("no-store");
       expect(secondInit.cache).toBe("no-store");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("closes a book session with a keepalive request", async () => {
+    const request = vi.fn().mockResolvedValue(new Response("ok", { status: 200 }));
+    vi.stubGlobal("fetch", request);
+    try {
+      await webAPI.closeBookSession("session-1");
+      expect(request).toHaveBeenCalledOnce();
+      const [url, init] = request.mock.calls[0] as [string, RequestInit];
+      expect(new URL(url).pathname).toBe("/api/book/close");
+      expect(init.keepalive).toBe(true);
+      expect(new Headers(init.headers).get("X-Book-Session-Id")).toBe("session-1");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("rejects a record save response without a canonical path", async () => {
+    const request = vi.fn().mockResolvedValue(Response.json({ path: "" }));
+    vi.stubGlobal("fetch", request);
+    try {
+      await expect(webAPI.saveServerKifu("record.kif", new Uint8Array([1]))).rejects.toThrow(
+        t.serverInvalidDestination,
+      );
     } finally {
       vi.unstubAllGlobals();
     }

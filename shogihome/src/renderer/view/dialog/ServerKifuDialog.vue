@@ -259,7 +259,11 @@ export function getServerKifuBoardControlScale(boardSize: number, isMobile: bool
             >
               {{ t.showKifuStatistics }}
             </button>
-            <button v-if="searchResultCount > 0" class="thin" @click="showSfenExportDialog = true">
+            <button
+              v-if="searchResultCount > 0 || isSfenExportRunning"
+              class="thin"
+              @click="showSfenExportDialog = true"
+            >
               {{ isSfenExportRunning ? t.convertingToSfen : t.exportSearchResultsAsSfen }}
             </button>
           </div>

@@ -101,6 +101,18 @@ describe("API: /api/kifu", () => {
     expect(fs.existsSync(path.join(tempKifuDir, "book.db"))).toBe(false);
   });
 
+  it("returns the canonical relative path after saving a record", async () => {
+    fs.mkdirSync(path.join(tempKifuDir, "Games"));
+    const response = await requestApp(
+      app,
+      "POST",
+      `/api/kifu/save?path=${encodeURIComponent("Games/record.kif")}`,
+      { host, body: "record" },
+    );
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({ path: "Games/record.kif" });
+  });
+
   it("does not replace records without an explicit overwrite", async () => {
     fs.writeFileSync(path.join(tempKifuDir, "existing.kif"), "old");
     const response = await requestApp(app, "POST", "/api/kifu/save?path=existing.kif", {

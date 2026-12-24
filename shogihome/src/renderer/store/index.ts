@@ -680,10 +680,18 @@ class Store {
     }
   }
 
-  showServerFileUploadDialog(): void {
+  showServerFileManagementDialog(): void {
     if (this.appState === AppState.NORMAL) {
-      this._appState = AppState.SERVER_FILE_UPLOAD_DIALOG;
+      this._appState = AppState.SERVER_FILE_MANAGEMENT_DIALOG;
     }
+  }
+
+  applyServerKifuRename(oldPath: string, newPath: string): void {
+    this.recordManager.followServerKifuRename(oldPath, newPath);
+  }
+
+  applyServerKifuDeletion(path: string): void {
+    this.recordManager.handleServerKifuDeleted(path);
   }
 
   showDuplicatePositionsDialog(sfen: string): void {
@@ -786,7 +794,7 @@ class Store {
       this.appState === AppState.SHARE_DIALOG ||
       this.appState === AppState.ADD_BOOK_MOVES_DIALOG ||
       this.appState === AppState.SERVER_KIFU_DIALOG ||
-      this.appState === AppState.SERVER_FILE_UPLOAD_DIALOG ||
+      this.appState === AppState.SERVER_FILE_MANAGEMENT_DIALOG ||
       this.appState === AppState.BOOK_SELECT_DIALOG ||
       this.appState === AppState.DUPLICATE_POSITIONS_DIALOG ||
       this.appState === AppState.SEARCH_DUPLICATE_POSITIONS_DIALOG ||
@@ -2249,20 +2257,22 @@ class Store {
       throw result;
     }
     try {
+      let savedPath = path;
       if (path.startsWith("server://")) {
         const relPath = path.substring(9);
-        const saved = await api.saveServerKifu(
+        const canonicalPath = await api.saveServerKifu(
           relPath,
           result.data,
           this.recordManager.serverKifuPath === relPath,
         );
-        if (!saved) return false;
+        if (!canonicalPath) return false;
+        savedPath = "server://" + canonicalPath;
       } else {
         await api.saveRecord(path, result.data);
       }
       // A replacement or reset has a different root.
       if (this.recordManager.record.first !== savedRoot) return false;
-      this.recordManager.markAsSaved(path);
+      this.recordManager.markAsSaved(savedPath);
       if (result.garbled && !this.garbledNotified) {
         useMessageStore().enqueue({
           text: `${t.recordSavedWithGarbledCharacters}\n${t.pleaseConsiderToUseKIFU}\n${t.youCanChangeDefaultRecordFileFormatFromAppSettings}`,

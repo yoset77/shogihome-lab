@@ -320,6 +320,19 @@ export class RecordManager {
     return this._serverKifuPath;
   }
 
+  followServerKifuRename(oldPath: string, newPath: string): void {
+    if (this._serverKifuPath === oldPath) {
+      this._serverKifuPath = newPath;
+    }
+  }
+
+  handleServerKifuDeleted(path: string): void {
+    if (this._serverKifuPath === path) {
+      this._serverKifuPath = undefined;
+      this._unsaved = true;
+    }
+  }
+
   get unsaved(): boolean {
     return this._unsaved;
   }

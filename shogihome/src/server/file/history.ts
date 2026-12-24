@@ -6,6 +6,7 @@ import {
   HistoryClass,
   RecordFileHistory,
   RecordFileHistoryEntry,
+  UserFileEntry,
   getEmptyHistory,
 } from "@/common/file/history";
 import { getAppLogger } from "@/node/log";
@@ -13,6 +14,10 @@ import AsyncLock from "async-lock";
 import { writeFileAtomic } from "@/server/file/atomic";
 import { getBlackPlayerName, getWhitePlayerName, importKIF, Record } from "tsshogi";
 import { getRecordTitleFromMetadata } from "@/common/helpers/metadata";
+import { normalizePath } from "@/common/helpers/path";
+import { KIFU_DIR } from "@/server/config";
+import { normalizePathCase } from "@/server/file/path";
+import { getCanonicalRelativePath, resolveKifuPath } from "@/server/helpers/kifu";
 
 const historyMaxLength = 20;
 
@@ -69,17 +74,82 @@ function truncate(history: RecordFileHistory): void {
   }
 }
 
+const serverFilePath = (relPath: string): string =>
+  `server://${path.posix.normalize(normalizePath(relPath))}`;
+
+const comparableHistoryPath = (filePath: string): string =>
+  filePath.startsWith("server://") ? normalizePathCase(filePath) : filePath;
+
+const normalizeServerHistoryPath = (filePath: string): string => {
+  if (!KIFU_DIR || !filePath.startsWith("server://")) return filePath;
+  const fullPath = resolveKifuPath(KIFU_DIR, filePath.substring(9));
+  if (!fullPath) return filePath;
+  const canonicalPath = getCanonicalRelativePath(KIFU_DIR, fullPath);
+  return canonicalPath ? `server://${canonicalPath}` : filePath;
+};
+
+export function renameHistoryFile(oldPath: string, newPath: string): Promise<void> {
+  const oldUri = serverFilePath(oldPath);
+  const newUri = serverFilePath(newPath);
+  const oldKey = comparableHistoryPath(oldUri);
+  const newKey = comparableHistoryPath(newUri);
+  return lock.acquire("history", async () => {
+    const history = await getHistoryWithoutLock();
+    let changed = false;
+    const renamedEntries: UserFileEntry[] = [];
+    for (const entry of history.entries) {
+      if (entry.class !== HistoryClass.USER) continue;
+      const entryKey = comparableHistoryPath(entry.userFilePath);
+      if (entryKey === oldKey) {
+        entry.userFilePath = newUri;
+        changed = true;
+        renamedEntries.push(entry);
+      } else if (entryKey === newKey) {
+        renamedEntries.push(entry);
+      }
+    }
+    if (renamedEntries.length > 1) {
+      const keep = renamedEntries[renamedEntries.length - 1];
+      history.entries = history.entries.filter(
+        (entry) => !renamedEntries.includes(entry as UserFileEntry) || entry === keep,
+      );
+    }
+    if (changed) await saveHistories(history);
+  });
+}
+
+export function removeHistoryFile(relPath: string): Promise<void> {
+  const key = comparableHistoryPath(serverFilePath(relPath));
+  return lock.acquire("history", async () => {
+    const history = await getHistoryWithoutLock();
+    const entries = history.entries.filter(
+      (entry) =>
+        entry.class !== HistoryClass.USER || comparableHistoryPath(entry.userFilePath) !== key,
+    );
+    if (entries.length === history.entries.length) return;
+    history.entries = entries;
+    await saveHistories(history);
+  });
+}
+
 export function getHistory(): Promise<RecordFileHistory> {
   return lock.acquire("history", async () => {
-    return await getHistoryWithoutLock();
+    const history = await getHistoryWithoutLock();
+    for (const entry of history.entries) {
+      if (entry.class === HistoryClass.USER && typeof entry.userFilePath === "string") {
+        entry.userFilePath = normalizeServerHistoryPath(entry.userFilePath);
+      }
+    }
+    return history;
   });
 }
 
 export function addHistory(path: string): Promise<void> {
+  const key = comparableHistoryPath(path);
   return lock.acquire("history", async () => {
     const history = await getHistoryWithoutLock();
     history.entries = history.entries.filter(
-      (e) => e.class !== HistoryClass.USER || e.userFilePath !== path,
+      (e) => e.class !== HistoryClass.USER || comparableHistoryPath(e.userFilePath) !== key,
     );
     history.entries.push({
       id: issueEntryID(),

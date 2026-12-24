@@ -29,6 +29,7 @@ import { bookRoutes } from "@/server/routes/book";
 import { fetchRemoteRoutes } from "@/server/routes/fetchRemote";
 import { historyRoutes } from "@/server/routes/history";
 import { kifuRoutes, sfenRoutes } from "@/server/routes/kifu";
+import { kifuFileRoutes } from "@/server/routes/kifu_files";
 import { registerStaticRoutes } from "@/server/routes/static";
 import { visionRoutes } from "@/server/routes/vision";
 import { createEngineWebSocketServer } from "@/server/websocket";
@@ -92,6 +93,7 @@ app.use("*", createSecureHeadersMiddleware());
 app.use("*", createRateLimiter());
 export const rpcRoutes = app
   .route("/api/kifu", kifuRoutes)
+  .route("/api/kifu", kifuFileRoutes)
   .route("/api/sfen", sfenRoutes)
   .route("/api/fetch-remote", fetchRemoteRoutes)
   .route("/api/history", historyRoutes)

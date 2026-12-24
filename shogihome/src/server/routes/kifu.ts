@@ -11,6 +11,7 @@ import { isReservedServerEntryName, isValidServerEntryName } from "@/common/file
 import {
   clearKifuListCache,
   getKifuDirectoryList,
+  getCanonicalRelativePath,
   getKifuList,
   getPositionList,
   getServerFileKind,
@@ -523,7 +524,10 @@ export const kifuRoutes = new Hono<AppEnv>()
         throw error;
       }
       clearKifuListCache();
-      return c.text("ok");
+      const savedPath =
+        getCanonicalRelativePath(kifuDir, fullPath) ??
+        normalizePath(path.posix.normalize(normalizePath(relPath)));
+      return c.json({ path: savedPath });
     },
   );
 
