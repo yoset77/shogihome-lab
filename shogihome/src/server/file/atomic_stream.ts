@@ -2,11 +2,34 @@ import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { finished } from "node:stream/promises";
+import { setTimeout as delay } from "node:timers/promises";
 import lockfile from "proper-lockfile";
 import { FILE_LOCK_OPTIONS, FILE_LOCK_RETRY_OPTIONS } from "./lock";
 
+const CLEANUP_RETRY_DELAYS_MS = [50, 100];
+
+export const requiresClosedRenameTarget = (): boolean => process.platform === "win32";
+
 function getTempFilePath(filePath: string): string {
   return path.join(path.dirname(filePath), `.atomic-${randomUUID()}.tmp`);
+}
+
+async function removeTempFile(tempFilePath: string): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await fs.promises.unlink(tempFilePath);
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException | undefined)?.code;
+      if (code === "ENOENT") return;
+      const retryable = code === "EBUSY" || code === "EPERM" || code === "EACCES";
+      if (!retryable || attempt >= CLEANUP_RETRY_DELAYS_MS.length) {
+        console.error("writeStreamAtomic: failed to remove the temporary file", error);
+        return;
+      }
+      await delay(CLEANUP_RETRY_DELAYS_MS[attempt]);
+    }
+  }
 }
 
 export type WriteStreamAtomicOptions = {
@@ -18,10 +41,15 @@ export type WriteStreamAtomicOptions = {
    * but before the target file is replaced. The target file is still the old
    * content at this point and the temporary file is complete.
    * If this hook throws, the target file is not modified and the temporary file
-   * is cleaned up. The hook is responsible for releasing any resources (e.g.
-   * file handles) it opened when it fails.
+   * is cleaned up. Use onPublishFailed to release resources retained by this
+   * hook if preparation or publication fails.
    */
   beforePublish?: (tempFilePath: string) => Promise<void>;
+  /**
+   * Runs on failure under the writer lock, before temporary file cleanup.
+   * May run even if preparation never started. The original error is preserved.
+   */
+  onPublishFailed?: () => Promise<void>;
   /**
    * Called synchronously right after the target file has been replaced.
    * Errors thrown here are logged and do not fail the operation because the
@@ -42,7 +70,8 @@ export async function writeStreamAtomic(
 ): Promise<void> {
   const resolvedPath = path.resolve(filePath);
   const tempFilePath = getTempFilePath(resolvedPath);
-  const { overwrite, beforePublish, onPublished, ...streamOptions } = options ?? {};
+  const { overwrite, beforePublish, onPublishFailed, onPublished, ...streamOptions } =
+    options ?? {};
 
   // Lock the target file to prevent concurrent writes from other processes
   const unlock = await lockfile.lock(resolvedPath, {
@@ -92,7 +121,6 @@ export async function writeStreamAtomic(
     if (overwrite === false) {
       // The early check avoids wasted work; link still protects against racing writers.
       await fs.promises.link(tempFilePath, resolvedPath);
-      await fs.promises.unlink(tempFilePath);
     } else {
       await fs.promises.rename(tempFilePath, resolvedPath);
     }
@@ -107,11 +135,18 @@ export async function writeStreamAtomic(
     if (stream) {
       await finished(stream, { cleanup: true }).catch(() => undefined);
     }
+    try {
+      await onPublishFailed?.();
+    } catch (error) {
+      console.error("writeStreamAtomic: failed to roll back before unlocking", error);
+    }
   } finally {
     stream?.off("error", onStreamError);
-    await fs.promises.unlink(tempFilePath).catch(() => {
-      // ignore cleanup errors
-    });
+    // A successful rename consumes the temporary name. After link, removing
+    // the extra name is cleanup and must never trigger a rollback.
+    if (!published || overwrite === false) {
+      await removeTempFile(tempFilePath);
+    }
   }
 
   // The file has been published (or the operation already failed). From here on

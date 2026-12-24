@@ -122,6 +122,7 @@ describe("file/atomic_stream", () => {
     const outputPath = path.join(rootDir, "result.sfen");
     fs.writeFileSync(outputPath, "old");
     const observed: string[] = [];
+    const onPublishFailed = vi.fn();
 
     await writeStreamAtomic(
       outputPath,
@@ -137,11 +138,132 @@ describe("file/atomic_stream", () => {
         onPublished: () => {
           observed.push(fs.readFileSync(outputPath, "utf8"));
         },
+        onPublishFailed,
       },
     );
 
     expect(observed).toEqual(["new", "old", "new"]);
+    expect(onPublishFailed).not.toHaveBeenCalled();
     expect(fs.readFileSync(outputPath, "utf8")).toBe("new");
+  });
+
+  it("awaits rollback before removing the temporary file and unlocking on rename failure", async () => {
+    const outputPath = path.join(rootDir, "result.sfen");
+    fs.writeFileSync(outputPath, "old");
+    const failure = new Error("rename failed");
+    const rename = vi.spyOn(fs.promises, "rename").mockRejectedValueOnce(failure);
+    let tempPath = "";
+    const observed: string[] = [];
+    try {
+      await expect(
+        writeStreamAtomic(
+          outputPath,
+          async (stream) => {
+            stream.end("new");
+          },
+          {
+            beforePublish: async (file) => {
+              tempPath = file;
+            },
+            onPublishFailed: async () => {
+              await new Promise<void>((resolve) => setImmediate(resolve));
+              if (fs.existsSync(`${outputPath}.lock`)) observed.push("locked");
+              observed.push(fs.readFileSync(tempPath, "utf8"));
+            },
+          },
+        ),
+      ).rejects.toBe(failure);
+    } finally {
+      rename.mockRestore();
+    }
+    expect(observed).toEqual(["locked", "new"]);
+    expect(fs.readFileSync(outputPath, "utf8")).toBe("old");
+    expect(fs.readdirSync(rootDir)).toEqual(["result.sfen"]);
+  });
+
+  it("removes the temporary link after transient cleanup failures", async () => {
+    const outputPath = path.join(rootDir, "result.sfen");
+    const unlink = vi
+      .spyOn(fs.promises, "unlink")
+      .mockRejectedValueOnce(Object.assign(new Error("busy"), { code: "EBUSY" }))
+      .mockRejectedValueOnce(Object.assign(new Error("locked"), { code: "EPERM" }));
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      await writeStreamAtomic(
+        outputPath,
+        async (stream) => {
+          stream.end("new");
+        },
+        { overwrite: false },
+      );
+      expect(unlink).toHaveBeenCalledTimes(3);
+      expect(log).not.toHaveBeenCalled();
+    } finally {
+      unlink.mockRestore();
+      log.mockRestore();
+    }
+    expect(fs.readFileSync(outputPath, "utf8")).toBe("new");
+    expect(fs.readdirSync(rootDir)).toEqual(["result.sfen"]);
+  });
+
+  it.each([
+    ["EACCES", 3],
+    ["EIO", 1],
+  ] as const)("keeps the published link on %s cleanup failure", async (code, attempts) => {
+    const outputPath = path.join(rootDir, "result.sfen");
+    const failure = Object.assign(new Error("cleanup failed"), { code });
+    const unlink = vi.spyOn(fs.promises, "unlink").mockRejectedValue(failure);
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const onPublished = vi.fn();
+    const onPublishFailed = vi.fn();
+    try {
+      await writeStreamAtomic(
+        outputPath,
+        async (stream) => {
+          stream.end("new");
+        },
+        { overwrite: false, onPublished, onPublishFailed },
+      );
+      expect(unlink).toHaveBeenCalledTimes(attempts);
+      expect(log).toHaveBeenCalledOnce();
+      expect(log).toHaveBeenCalledWith(expect.any(String), failure);
+    } finally {
+      unlink.mockRestore();
+      log.mockRestore();
+    }
+    expect(onPublished).toHaveBeenCalledOnce();
+    expect(onPublishFailed).not.toHaveBeenCalled();
+    expect(fs.readFileSync(outputPath, "utf8")).toBe("new");
+    expect(fs.existsSync(`${outputPath}.lock`)).toBe(false);
+  });
+
+  it("preserves the original error and unlocks even if rollback fails", async () => {
+    const outputPath = path.join(rootDir, "result.sfen");
+    const failure = new Error("prepare failed");
+    const rollbackFailure = new Error("rollback failed");
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      await expect(
+        writeStreamAtomic(
+          outputPath,
+          async (stream) => {
+            stream.end("new");
+          },
+          {
+            beforePublish: async () => {
+              throw failure;
+            },
+            onPublishFailed: async () => {
+              throw rollbackFailure;
+            },
+          },
+        ),
+      ).rejects.toBe(failure);
+      expect(log).toHaveBeenCalledWith(expect.any(String), rollbackFailure);
+    } finally {
+      log.mockRestore();
+    }
+    expect(fs.readdirSync(rootDir)).toEqual([]);
   });
 
   it("does not replace the target when beforePublish fails", async () => {

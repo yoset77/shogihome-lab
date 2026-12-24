@@ -746,6 +746,8 @@ export const vi: Texts = {
   serverInvalidDestination: "Vị trí lưu không hợp lệ.",
   serverFileExists: "Tệp đã tồn tại.",
   serverBookSessionExpired: "Phiên định thức đã hết hạn. Hãy mở lại.",
+  serverBookSourceUnavailable:
+    "Không thể mở lại tệp định thức gốc. Các chỉnh sửa vẫn được giữ trong phiên này. Hãy thử lại khi tệp gốc khả dụng.",
   serverBookImportLimit: "Đã vượt quá giới hạn nhập định thức.",
   serverBookImportBusy: "Đang nhập một định thức khác.",
   serverBookNotOrdered: "Định thức không được sắp xếp theo vị trí.",

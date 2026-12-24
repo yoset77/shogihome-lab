@@ -26,6 +26,7 @@ import { createTestAperyBookFile } from "@/tests/mock/book";
 import { BookFormat, SbkMoveEvaluation, bookFormats } from "@/common/book";
 import { t } from "@/common/i18n";
 import * as yaneuraou from "@/server/book/yaneuraou";
+import * as atomicStream from "@/server/file/atomic_stream";
 import { parseBookMove } from "@/server/book/validation";
 import { BOOK_IMPORT_LIMITS } from "@/server/book/import_limits";
 
@@ -527,7 +528,7 @@ describe("server/book", () => {
       it("rejects SBK files above the absolute raw-data guard", async () => {
         const tempFilePath = path.join(tmpdir, "oversized.sbk");
         fs.copyFileSync("src/tests/testdata/book/shogihome01.sbk", tempFilePath);
-        const file = fs.openSync(tempFilePath, "a");
+        const file = fs.openSync(tempFilePath, "r+");
         try {
           fs.ftruncateSync(file, 512 * 1024 * 1024 + 1);
         } finally {
@@ -1444,6 +1445,7 @@ sfen lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b - 1
 
     describe("overwriteOnTheFly", () => {
       const startSfen = "lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b - 1";
+      const otherSfen = "lnsgkgsnl/1r5b1/ppppppppp/9/9/2P6/PP1PPPPPP/1B5R1/LNSGKGSNL w - 1";
 
       async function openOnTheFly(source: string, filePath: string): Promise<void> {
         fs.copyFileSync(source, filePath);
@@ -1805,7 +1807,16 @@ sfen lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b - 1
 
       it("keeps the original file and the unsaved edits when the rename fails", async () => {
         const filePath = path.join(tmpdir, "overwrite-rename-failure.db");
-        await openOnTheFly("src/tests/testdata/book/yaneuraou.db", filePath);
+        const open = vi.spyOn(fs.promises, "open");
+        let source: fs.promises.FileHandle;
+        try {
+          await openOnTheFly("src/tests/testdata/book/yaneuraou.db", filePath);
+          source = await open.mock.results[0].value;
+        } finally {
+          open.mockRestore();
+        }
+        const unedited = await searchBookMoves(defaultBookSession, otherSfen);
+        expect(unedited).toHaveLength(3);
         await updateBookMove(defaultBookSession, startSfen, {
           usi: "2g2f",
           usi2: "8c8d",
@@ -1814,14 +1825,22 @@ sfen lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b - 1
         });
         const originalHash = await sha256File(filePath);
 
-        const renameSpy = vi
-          .spyOn(fs.promises, "rename")
-          .mockRejectedValueOnce(new Error("rename failed"));
-        await expect(saveBook(defaultBookSession, filePath)).rejects.toThrow("rename failed");
-        renameSpy.mockRestore();
+        const renameSpy = vi.spyOn(fs.promises, "rename").mockImplementationOnce(async () => {
+          expect(source.fd === -1).toBe(process.platform === "win32");
+          throw new Error("rename failed");
+        });
+        try {
+          await expect(saveBook(defaultBookSession, filePath)).rejects.toThrow("rename failed");
+        } finally {
+          renameSpy.mockRestore();
+        }
 
         // The original file and the unsaved edits are kept.
         expect(await sha256File(filePath)).toBe(originalHash);
+        expect(isBookUnsaved(defaultBookSession)).toBe(true);
+        expect(await searchBookMoves(defaultBookSession, otherSfen)).toEqual(unedited);
+        expect(fs.existsSync(`${filePath}.lock`)).toBe(false);
+        expect(fs.readdirSync(tmpdir).filter((name) => name.startsWith(".atomic-"))).toEqual([]);
         const moves = await searchBookMoves(defaultBookSession, startSfen);
         expect(moves[0].usi2).toBe("8c8d");
         expect(moves[0].comment).toBe("unsaved");
@@ -1837,7 +1856,72 @@ sfen lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b - 1
           comment: "unsaved",
         });
         expect(savedMoves).toEqual(savedFresh);
+        expect(isBookUnsaved(defaultBookSession)).toBe(false);
         expect(fs.readdirSync(tmpdir).filter((name) => name.startsWith(".atomic-"))).toEqual([]);
+      });
+
+      it.runIf(process.platform === "win32")(
+        "keeps both sessions readable when another reader blocks replacement",
+        async () => {
+          const filePath = path.join(tmpdir, "overwrite-shared.db");
+          await openOnTheFly("src/tests/testdata/book/yaneuraou.db", filePath);
+          const other = await openBookAsNewSession(filePath, { onTheFlyThresholdMB: 0 });
+          const move = { usi: "2g2f", comment: "pending" };
+          try {
+            const original = await searchBookMoves(other.session, startSfen);
+            await updateBookMove(defaultBookSession, startSfen, move);
+            await expect(saveBook(defaultBookSession, filePath)).rejects.toMatchObject({
+              status: 409,
+              message: t.serverFileInUse,
+            });
+            expect(isBookUnsaved(defaultBookSession)).toBe(true);
+            expect(await searchBookMoves(defaultBookSession, otherSfen)).toHaveLength(3);
+            expect(await searchBookMoves(other.session, startSfen)).toEqual(original);
+          } finally {
+            closeBookSession(other.session);
+          }
+          await saveBook(defaultBookSession, filePath);
+          expect(await searchInFreshSession(filePath, startSfen)).toContainEqual(move);
+        },
+      );
+
+      it("retries a failed reopen only against the original book and keeps the edits", async () => {
+        const filePath = path.join(tmpdir, "overwrite-recovery.db");
+        const moved = path.join(tmpdir, "original.db");
+        await openOnTheFly("src/tests/testdata/book/yaneuraou.db", filePath);
+        const move = { usi: "2g2f", score: 42, comment: "pending" };
+        await updateBookMove(defaultBookSession, startSfen, move);
+        const closeTarget = vi
+          .spyOn(atomicStream, "requiresClosedRenameTarget")
+          .mockReturnValue(true);
+        const rename = fs.promises.rename;
+        const spy = vi.spyOn(fs.promises, "rename").mockImplementationOnce(async () => {
+          await rename(filePath, moved);
+          throw new Error("rename failed");
+        });
+        const unavailable = { status: 503, message: t.serverBookSourceUnavailable };
+        try {
+          await expect(saveBook(defaultBookSession, filePath)).rejects.toMatchObject(unavailable);
+        } finally {
+          spy.mockRestore();
+          closeTarget.mockRestore();
+        }
+        expect(fs.existsSync(`${filePath}.lock`)).toBe(false);
+        expect(fs.readdirSync(tmpdir).filter((name) => name.startsWith(".atomic-"))).toEqual([]);
+        expect(isBookUnsaved(defaultBookSession)).toBe(true);
+        expect(await searchBookMoves(defaultBookSession, startSfen)).toContainEqual(move);
+
+        // Even a byte-identical replacement is a different file.
+        fs.copyFileSync(moved, filePath);
+        await expect(searchBookMoves(defaultBookSession, otherSfen)).rejects.toMatchObject(
+          unavailable,
+        );
+        await expect(saveBook(defaultBookSession, filePath)).rejects.toMatchObject(unavailable);
+        await rename(moved, filePath);
+        await saveBook(defaultBookSession, filePath);
+        expect(await searchBookMoves(defaultBookSession, otherSfen)).toHaveLength(3);
+        expect(await searchInFreshSession(filePath, startSfen)).toContainEqual(move);
+        expect(isBookUnsaved(defaultBookSession)).toBe(false);
       });
 
       it("rejects normalized duplicate positions before publishing an overwrite", async () => {
