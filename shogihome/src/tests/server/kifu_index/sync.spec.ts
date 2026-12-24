@@ -130,6 +130,33 @@ describe("server/kifu_index/sync", () => {
     expect(getKifuCount()).toBe(0);
   });
 
+  it("reflects rename and deletion events without keeping stale paths", async () => {
+    const oldPath = "managed-old.kif";
+    const newPath = "managed-new.kif";
+    const content = "先手：Managed\n後手：Event\n手数----指手----\n1 ７六歩(77)\n";
+    fs.writeFileSync(path.join(tempDir, oldPath), content);
+    await syncKifuDirectory(tempDir);
+    expect(getKifuFileByPath(oldPath)).toBeDefined();
+
+    fs.renameSync(path.join(tempDir, oldPath), path.join(tempDir, newPath));
+    onKifuFileEvent("unlink", tempDir, oldPath);
+    onKifuFileEvent("add", tempDir, newPath);
+    await vi.waitFor(
+      () => {
+        expect(getKifuFileByPath(oldPath)).toBeUndefined();
+        expect(getKifuFileByPath(newPath)).toBeDefined();
+      },
+      { timeout: 3000 },
+    );
+
+    fs.unlinkSync(path.join(tempDir, newPath));
+    onKifuFileEvent("unlink", tempDir, newPath);
+    await vi.waitFor(() => expect(getKifuFileByPath(newPath)).toBeUndefined(), {
+      timeout: 3000,
+    });
+    expect(getKifuCount()).toBe(0);
+  });
+
   it.each(["add", "change"] as const)(
     "keeps a recreated file indexed after a directory removal and %s in the same batch",
     async (event) => {

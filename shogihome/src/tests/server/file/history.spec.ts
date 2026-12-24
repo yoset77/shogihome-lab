@@ -5,6 +5,8 @@ import {
   clearHistory,
   getHistory,
   loadBackup,
+  removeHistoryFile,
+  renameHistoryFile,
   saveBackup,
 } from "@/server/file/history";
 import { getUserDataPath } from "@/node/proc/path";
@@ -16,9 +18,16 @@ import {
 } from "@/common/file/history";
 import { getTempPathForTesting } from "@/tests/helpers/temp";
 
+const kifuConfig = vi.hoisted(() => ({ directory: "" }));
 vi.mock("@/node/proc/path.js");
+vi.mock("@/server/config", () => ({
+  get KIFU_DIR() {
+    return kifuConfig.directory;
+  },
+}));
 
 const mockUserDataPath = path.join(getTempPathForTesting(), "userData");
+const mockKifuPath = path.join(getTempPathForTesting(), "kifuData");
 const historyPath = path.join(mockUserDataPath, "record_file_history.json");
 const backupDir = path.join(mockUserDataPath, "backup/kifu");
 
@@ -27,10 +36,14 @@ vi.mocked(getUserDataPath).mockReturnValue(mockUserDataPath);
 describe("history", () => {
   beforeEach(() => {
     fs.mkdirSync(mockUserDataPath, { recursive: true });
+    fs.mkdirSync(mockKifuPath, { recursive: true });
+    kifuConfig.directory = mockKifuPath;
   });
 
   afterEach(() => {
     fs.rmSync(mockUserDataPath, { recursive: true, force: true });
+    fs.rmSync(mockKifuPath, { recursive: true, force: true });
+    kifuConfig.directory = "";
   });
 
   it("v2", async () => {
@@ -87,6 +100,101 @@ describe("history", () => {
 
     history = await getHistory();
     expect(history.entries).toHaveLength(0);
+  });
+
+  it("renames and removes managed server file paths without touching local files", async () => {
+    await addHistory("/path/to/local.kif");
+    await addHistory("server://games/old.kif");
+    await addHistory("server://games/new.kif");
+
+    await renameHistoryFile("games/old.kif", "games/new.kif");
+    expect((await getHistory()).entries).toMatchObject([
+      { class: "user", userFilePath: "/path/to/local.kif" },
+      { class: "user", userFilePath: "server://games/new.kif" },
+    ]);
+
+    await removeHistoryFile("games/new.kif");
+    expect((await getHistory()).entries).toMatchObject([
+      { class: "user", userFilePath: "/path/to/local.kif" },
+    ]);
+  });
+
+  it("normalizes existing server kifu paths when reading history without rewriting the stored path", async () => {
+    fs.mkdirSync(path.join(mockKifuPath, "Games"));
+    fs.writeFileSync(path.join(mockKifuPath, "Games", "record.kif"), "record");
+    await addHistory("server://Games//record.kif");
+    await addHistory("server://Games/missing.kif");
+    await addHistory("/local/Games/record.kif");
+
+    expect((await getHistory()).entries).toMatchObject([
+      { class: "user", userFilePath: "server://Games/record.kif" },
+      { class: "user", userFilePath: "server://Games/missing.kif" },
+      { class: "user", userFilePath: "/local/Games/record.kif" },
+    ]);
+    const stored = JSON.parse(fs.readFileSync(historyPath, "utf8")) as RecordFileHistory;
+    expect((stored.entries[0] as UserFileEntry).userFilePath).toBe("server://Games//record.kif");
+  });
+
+  it.runIf(process.platform === "win32")(
+    "normalizes legacy server kifu casing when reading history",
+    async () => {
+      fs.mkdirSync(path.join(mockKifuPath, "Games"));
+      fs.writeFileSync(path.join(mockKifuPath, "Games", "record.kif"), "record");
+      await addHistory("server://games/record.kif");
+
+      expect((await getHistory()).entries).toMatchObject([
+        { class: "user", userFilePath: "server://Games/record.kif" },
+      ]);
+    },
+  );
+
+  it.runIf(process.platform === "win32")(
+    "matches server file paths case-insensitively on Windows",
+    async () => {
+      await addHistory("server://games/old.kif");
+      await addHistory("server://Games/OLD.kif");
+      expect((await getHistory()).entries).toHaveLength(1);
+
+      await renameHistoryFile("Games/old.kif", "Games/new.kif");
+      expect((await getHistory()).entries).toMatchObject([
+        { class: "user", userFilePath: "server://Games/new.kif" },
+      ]);
+
+      await removeHistoryFile("GAMES/NEW.KIF");
+      expect((await getHistory()).entries).toEqual([]);
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "keeps differently cased server paths distinct on case-sensitive platforms",
+    async () => {
+      await addHistory("server://Games/a.kif");
+      await addHistory("server://games/a.kif");
+      expect((await getHistory()).entries).toHaveLength(2);
+
+      await renameHistoryFile("Games/a.kif", "Games/b.kif");
+      expect((await getHistory()).entries).toMatchObject([
+        { class: "user", userFilePath: "server://Games/b.kif" },
+        { class: "user", userFilePath: "server://games/a.kif" },
+      ]);
+
+      await removeHistoryFile("games/a.kif");
+      expect((await getHistory()).entries).toMatchObject([
+        { class: "user", userFilePath: "server://Games/b.kif" },
+      ]);
+    },
+  );
+
+  it("normalizes backslash separators when renaming and removing managed server files", async () => {
+    await addHistory("server://games/old.kif");
+
+    await renameHistoryFile("games\\old.kif", "games\\new.kif");
+    expect((await getHistory()).entries).toMatchObject([
+      { class: "user", userFilePath: "server://games/new.kif" },
+    ]);
+
+    await removeHistoryFile("games\\new.kif");
+    expect((await getHistory()).entries).toEqual([]);
   });
 
   it("compatibility", async () => {

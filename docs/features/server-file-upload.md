@@ -6,7 +6,7 @@
 
 同期folderを`KIFU_DIR`に指定していないdeviceからも、serverが管理する棋譜や定跡を追加できるようにします。Uploadはfileの追加であり、現在の棋譜へ取り込む操作やBook sessionを開く操作とは分けます。選択したfileのbyte列をそのまま保存し、uploadを理由に内容を書き換えません。
 
-保存名の変更と保存先folderの作成をupload画面内で提供し、local fileの改名やserver側の手動操作なしに同名競合の回避と分類を行えるようにします。既存server fileのrenameや削除は、この機能に含めません。
+保存名の変更と、管理画面での保存先folder選択・作成を提供し、local fileの改名やserver側の手動操作なしに同名競合の回避と分類を行えるようにします。Uploadは [Server File Management](server-file-management.md) の画面から開始し、現在表示しているフォルダを保存先として表示します。既存server fileのrenameや削除はUploadの操作に含めず、同じ画面でも独立した管理APIで扱います。
 
 ## Explicit Destination and Overwrite
 

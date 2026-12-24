@@ -603,6 +603,37 @@ describe("store/record", () => {
     expect(recordManager.unsaved).toBeFalsy();
   });
 
+  it("follows a server kifu rename without changing unsaved state", () => {
+    const recordManager = new RecordManager();
+    recordManager.importRecord("▲２六歩", { path: "server://folder/棋譜.kif", markAsSaved: true });
+    recordManager.followServerKifuRename("folder/other.kif", "folder/renamed.kif");
+    expect(recordManager.serverKifuPath).toBe("folder/棋譜.kif");
+
+    recordManager.followServerKifuRename("folder/棋譜.kif", "folder/renamed.kif");
+    expect(recordManager.serverKifuPath).toBe("folder/renamed.kif");
+    expect(recordManager.unsaved).toBeFalsy();
+
+    recordManager.importRecord("▲２六歩", { path: "server://folder/棋譜.kif" });
+    expect(recordManager.unsaved).toBeTruthy();
+    recordManager.followServerKifuRename("folder/棋譜.kif", "folder/renamed.kif");
+    expect(recordManager.serverKifuPath).toBe("folder/renamed.kif");
+    expect(recordManager.unsaved).toBeTruthy();
+  });
+
+  it("clears the server kifu path and marks it unsaved when the current file is deleted", () => {
+    const recordManager = new RecordManager();
+    recordManager.importRecord("▲２六歩", { path: "server://folder/棋譜.kif", markAsSaved: true });
+    const record = recordManager.record;
+    recordManager.handleServerKifuDeleted("folder/other.kif");
+    expect(recordManager.serverKifuPath).toBe("folder/棋譜.kif");
+    expect(recordManager.unsaved).toBeFalsy();
+
+    recordManager.handleServerKifuDeleted("folder/棋譜.kif");
+    expect(recordManager.serverKifuPath).toBeUndefined();
+    expect(recordManager.unsaved).toBeTruthy();
+    expect(recordManager.record).toBe(record);
+  });
+
   describe("changePlyBySFEN", () => {
     it("selects the first indexed occurrence when branches transpose at the same ply", () => {
       const manager = new RecordManager();

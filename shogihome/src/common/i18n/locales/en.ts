@@ -769,6 +769,27 @@ export const en: Texts = {
   duplicateUploadFileNames: (names: string) =>
     `Save names must be unique. Rename the conflicting files.\n${names}`,
   unsupportedUploadFiles: (names: string) => `Unsupported file format.\n${names}`,
+  serverFileManagement: "Server File Management",
+  serverFileManagementShort: "Server Files",
+  renameServerFile: "Rename",
+  serverFileKindKifu: "Kifu",
+  serverFileKindBook: "Book",
+  serverFileKindSfen: "SFEN",
+  deleteServerFileConfirm: (path: string) =>
+    `The following file will be deleted. This cannot be undone.\n${path}`,
+  serverFileRenameUnchanged: "The file name has not changed.",
+  serverFileChanged: "The file has changed. Reload the list and try again.",
+  serverFileChangedConfirm: "The file has changed. Review the latest list and try again.",
+  serverBookInUse: "This book is in use. Close the book and try again.",
+  serverFileInUse: "The file is in use. Close the app or view using it and try again.",
+  serverFileLockConflict:
+    "The file conflicted with another operation. Wait a moment and try again.",
+  serverFileRenameUnsupported: "This environment cannot safely rename the file.",
+  serverFileRenameIncomplete:
+    "The rename could not be completed. Check both the original and new file names.",
+  serverFileRenamed: (path: string) => `File renamed: ${path}`,
+  serverFileDeleted: (path: string) => `File deleted: ${path}`,
+  serverFileListEmpty: "There are no managed files in this folder.",
   search: "Search",
   analysisDBSearchTimedOut: "The analysis DB search timed out.",
   analysisDBSearchFailed: "The analysis DB search failed.",

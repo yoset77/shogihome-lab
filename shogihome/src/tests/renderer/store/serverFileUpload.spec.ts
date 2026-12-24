@@ -2,7 +2,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiResponseError } from "@/renderer/api/client";
 
 const apiMock = vi.hoisted(() => ({
-  listServerDirectories: vi.fn(),
   listServerBook: vi.fn(),
   createServerDirectory: vi.fn(),
   uploadServerFile: vi.fn(),
@@ -16,7 +15,6 @@ import {
   createUploadDirectory,
   createUploadItem,
   getUploadFileName,
-  listUploadDirectories,
   uploadServerFiles,
 } from "@/renderer/store/serverFileUpload";
 
@@ -24,16 +22,6 @@ describe("store/serverFileUpload", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     apiMock.listServerBook.mockResolvedValue([]);
-  });
-
-  it("lists upload destination directories", async () => {
-    apiMock.listServerDirectories.mockResolvedValue({ path: "books", directories: [] });
-
-    await expect(listUploadDirectories("books")).resolves.toEqual({
-      path: "books",
-      directories: [],
-    });
-    expect(apiMock.listServerDirectories).toHaveBeenCalledWith("books");
   });
 
   it("uploads files sequentially to the selected directory", async () => {

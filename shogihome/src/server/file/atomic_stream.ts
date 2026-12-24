@@ -2,19 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { finished } from "node:stream/promises";
-import lockfile, { LockOptions } from "proper-lockfile";
-import { OperationOptions } from "retry";
-
-const lockOptions: LockOptions = {
-  stale: 10000,
-  realpath: false,
-};
-
-const retryOptions: OperationOptions = {
-  retries: 3,
-  factor: 1.5,
-  minTimeout: 100,
-};
+import lockfile from "proper-lockfile";
+import { FILE_LOCK_OPTIONS, FILE_LOCK_RETRY_OPTIONS } from "./lock";
 
 function getTempFilePath(filePath: string): string {
   return path.join(path.dirname(filePath), `.atomic-${randomUUID()}.tmp`);
@@ -57,8 +46,8 @@ export async function writeStreamAtomic(
 
   // Lock the target file to prevent concurrent writes from other processes
   const unlock = await lockfile.lock(resolvedPath, {
-    ...lockOptions,
-    retries: retryOptions,
+    ...FILE_LOCK_OPTIONS,
+    retries: FILE_LOCK_RETRY_OPTIONS,
   });
 
   let stream: fs.WriteStream | undefined;

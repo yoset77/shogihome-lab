@@ -65,6 +65,9 @@ Server data rootは [`src/node/proc/path.ts`](../../shogihome/src/node/proc/path
 - 外部変更を検出した場合は、関連cacheとindex synchronizationへ通知します。
 - 棋譜・定跡保存、export、uploadは同じ書き込み専用resolverを使い、保存先の全segment・既存parent・file種別を検証します。新規保存は競合を拒否し、明示的な上書きだけを許可します。
 - Directory作成は検証済みの既存parent直下に限定し、既存entryを置き換えません。保存時の暗黙の再帰的directory作成とは区別します。
+- 棋譜保存応答は公開後の実パスから得た正規の相対パスを返し、Rendererは保存直後からその表記を現在の棋譜パスと履歴に使います。履歴取得時も、既存のサーバー棋譜については既存のパス検証を通したうえで正規の相対パスへ揃えますが、履歴ファイル自体の一括移行は行いません。Windowsでは大小文字を区別せず、Linuxでは区別する比較規則を維持します。
+- 一覧・削除・リネームは [`file/manage.ts`](../../shogihome/src/server/file/manage.ts) が所有します。一覧は保存名validatorを通るfolderとファイルだけを返します。File操作の対象は検証済みfolder直下の通常ファイルと許可拡張子に限定し、symlink、予約名、Server内部DBを拒否します。削除・リネームの事前検証とロック取得後の再検証は同じresolverを使います。Directory操作は検証済みfolder直下に限定し、再帰削除を行わず、空でないfolderは削除しません。
+- Fileの削除・リネームは [`file/lock.ts`](../../shogihome/src/server/file/lock.ts) の共通ロックでwriterと直列化します。リネームは同一folder・同一拡張子に限定し、宛先を上書きせず、`link`後に元を`unlink`します。部分失敗時は同一性を確認して宛先だけを戻し、取り消せない場合は両方を保持して状態を明示します。
 
 Rendererの `server://` URIは `KIFU_DIR` 相対pathを表す論理識別子であり、アクセス権限ではありません。各routeはURIを直接filesystem pathとして使用せず、必ずServerのresolverを通します。
 
@@ -100,6 +103,8 @@ Renderer storeが保存名・保存先を固定したbatchと競合再送を、U
 
 Uploadはraw bodyをtemporary fileへstreamingし、完成したfileだけをatomicに公開します。容量と同時処理数はServer側で制限します。新しい保存名の指定は既存fileのrenameではなく、directory作成も明示的な独立操作です。Kifu indexはfilesystem eventから更新し、upload routeからDBを直接更新しません。
 
+既存fileの削除・リネームは独立したServer File Management APIで扱い、Uploadと同じ管理画面から操作します。一覧取得・変更前後の再検証・Book session保護を共有します。操作失敗で一覧や入力を楽観的に破棄せず、成功後の一覧再取得とindexのwatcher反映を分けて扱います。判断理由は [Server File Management](../features/server-file-management.md) を参照してください。
+
 追加・上書き・batch失敗の判断理由は [Server File Upload](../features/server-file-upload.md)、名前や容量の具体的な制約は共有validator・各route・[`config.ts`](../../shogihome/src/server/config.ts) を参照してください。
 
 ## Book Sessions
@@ -109,7 +114,7 @@ Uploadはraw bodyをtemporary fileへstreamingし、完成したfileだけをato
 - 同じsessionの検索、編集、保存、close、cleanupは同じFIFO lockで直列化します。
 - 異なるsessionは並行動作できます。
 - Session数とidle期限にはserver側の上限を適用します。保持・構築データや編集差分を形式や読み込み方式を横断して一律に会計する予算は設けません。
-- Session作成は明示的なopen／clearだけが行います。検索・保存・変更で失効・未知のIDを空sessionとして再生成せず、Rendererも自動clearで回復しません。
+- Session作成は明示的なopenと保存先を破棄するclearだけが行います。保存先を維持するリセット・検索・保存・変更では、失効・未知のIDに対して410を返します。Rendererも自動clearで回復しません。
 - Book openは新しい定跡を構築してからsessionを切り替えます。読み込みや形式別の検証に失敗した場合は、旧sessionと未保存変更を保持します。
 - In-memory / On-the-fly は形式別のファイルサイズ閾値で選びます。閾値は展開後のメモリ使用量や複数sessionの合計を制限するものではありません。
 - SBKは両modeともprotobufのmessage境界と件数を展開前に走査します。In-memoryは全展開を、On-the-flyは生データ・索引・探索作業領域と単一局面の展開を制限します。正本は [`sbk.ts`](../../shogihome/src/server/book/sbk.ts) と[回帰テスト](../../shogihome/src/tests/server/book/sbk.spec.ts)です。
@@ -120,6 +125,10 @@ Uploadはraw bodyをtemporary fileへstreamingし、完成したfileだけをato
 - Book sessionは作業状態であり、明示的に `KIFU_DIR` へ保存されるまで永続データではありません。
 - Session IDはresourceを選択する識別子であり、認証credentialではありません。
 - 同じfileを複数sessionが開く場合、file publicationの排他と編集競合の解決は別の問題です。暗黙の共同編集を仮定しません。
+- [`book/path_claims.ts`](../../shogihome/src/server/book/path_claims.ts) と [`book/index.ts`](../../shogihome/src/server/book/index.ts) は、各sessionの読み込み元と現在の保存先を管理操作から保護します。on-the-flyでは読み込み元と現在の保存先を保持し、in-memoryでは現在の保存先のみを保持します（リセット後も保存先を保持）。別名保存で置き換えた旧保存先は解放します。default sessionを破棄するclearは保存先も解放します。close・切替・session失効でも解放し、同じ定跡の複数openは許可します。ページ離脱時はRendererが所有sessionのcloseをkeepaliveで送るbest-effortを行い、失敗した孤立sessionはidle期限で回収します。
+- 定跡と管理操作のパスは[実パスに基づいて照合](../../shogihome/src/server/file/path.ts)します。未作成の保存先は親ディレクトリの実パスとファイル名で照合し、保護の解除まで取得時のキーを保持します。
+- 削除・リネームは対象パスが使用中なら409を返します。管理操作はin-processのパス排他を確保してから共通ファイルロックを取得するため、新規openは管理操作完了を待ち、既存sessionの利用中パスは変更しません。保存先の追跡はatomic writerの公開時にロック内で更新します。
+- この保護範囲は同一Middle Serverプロセス内です。複数Serverが同じ`KIFU_DIR`を共有する構成や、外部プロセスによる直接変更は、共通ファイルロックの協調範囲を超えて保護しません。
 
 YBB／DBのOn-the-flyはfile handleを中心とし、SBKは生データ・局面index・著者名と説明文を保持します。SBKのopenと上書き時の再構築はセッション間で直列化し、On-the-flyの構築予算には既存のOn-the-fly SBK全sessionのこれらの保持分も含めます。In-memoryの予算は読み込みごとに適用し、どちらもprocess全体のメモリ上限は保証しません。設定の既定値・範囲は [`config.ts`](../../shogihome/src/server/config.ts)、形式別の判断理由は [Book Loading](../features/book-loading.md) を参照してください。
 

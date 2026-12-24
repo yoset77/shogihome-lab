@@ -103,9 +103,13 @@
           <Icon :icon="IconType.BATCH" />
           <div class="label">{{ t.serverKifu }}</div>
         </button>
-        <button v-if="store.isServerSideKifuEnabled" :disabled="!states.open" @click="onUpload">
-          <Icon :icon="IconType.BATCH" />
-          <div class="label">{{ t.upload }}</div>
+        <button
+          v-if="store.isServerSideKifuEnabled"
+          :disabled="!states.open"
+          @click="onManageFiles"
+        >
+          <Icon :icon="IconType.FILE" />
+          <div class="label">{{ t.serverFileManagementShort }}</div>
         </button>
         <button v-if="store.serverKifuPath" :disabled="!states.save" @click="onSave">
           <Icon :icon="IconType.SAVE" />
@@ -383,8 +387,8 @@ const onLoadFromServer = () => {
   runFileQuickAction(FileQuickAction.LOAD_FROM_SERVER, store);
   emit("close");
 };
-const onUpload = () => {
-  store.showServerFileUploadDialog();
+const onManageFiles = () => {
+  store.showServerFileManagementDialog();
   emit("close");
 };
 const onSave = () => {

@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import {
   clearKifuListCache,
   getBookList,
+  getCanonicalRelativePath,
   getKifuDirectoryList,
   getKifuList,
   getPositionList,
@@ -358,6 +359,18 @@ describe("server/helpers/kifu", () => {
 
     expect(resolveKifuPath(tempDir, path.join("escape", "secret.kif"))).toBeNull();
     expect(resolveKifuPath(tempDir, path.join("escape", "new-book.db"))).toBeNull();
+  });
+
+  it("returns canonical relative paths only for files inside the base directory", () => {
+    const file = path.join(tempDir, "Games", "record.kif");
+    fs.mkdirSync(path.dirname(file));
+    fs.writeFileSync(file, "record");
+    const outside = path.join(outsideDir, "record.kif");
+    fs.writeFileSync(outside, "record");
+
+    expect(getCanonicalRelativePath(tempDir, file)).toBe("Games/record.kif");
+    expect(getCanonicalRelativePath(tempDir, path.join(tempDir, "missing.kif"))).toBeNull();
+    expect(getCanonicalRelativePath(tempDir, outside)).toBeNull();
   });
 
   it("classifies supported server file extensions", () => {

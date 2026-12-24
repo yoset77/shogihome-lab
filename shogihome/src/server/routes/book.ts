@@ -16,6 +16,7 @@ import {
   openBook,
   readBookFilterCapabilities,
   removeBookMove,
+  resetBook,
   saveBook,
   searchBookMoves,
   updateBookMove,
@@ -182,16 +183,28 @@ export const bookRoutes = new Hono<AppEnv>()
 
   .post(
     "/clear",
-    validator("query", (value) => ({ format: getString(value.format) })),
+    validator("query", (value) => ({
+      format: getString(value.format),
+      preserveTarget: getString(value.preserveTarget),
+    })),
     async (c) => {
-      const { format } = c.req.valid("query");
+      const { format, preserveTarget } = c.req.valid("query");
       if (format !== undefined && !isBookFormat(format)) {
         return sendError(c, 400, "invalid format");
       }
+      if (preserveTarget !== undefined && preserveTarget !== "true" && preserveTarget !== "false") {
+        return sendError(c, 400, "preserveTarget must be true or false");
+      }
       await runBookOperation(
         c,
-        (bookSession) => clearBook(bookSession, format ?? getBookFormat(bookSession)),
-        true,
+        (bookSession) => {
+          if (preserveTarget === "true") {
+            resetBook(bookSession, format ?? getBookFormat(bookSession));
+          } else {
+            clearBook(bookSession, format ?? getBookFormat(bookSession));
+          }
+        },
+        preserveTarget !== "true",
       );
       return c.text("ok");
     },

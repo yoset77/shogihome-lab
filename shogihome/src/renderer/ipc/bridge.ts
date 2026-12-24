@@ -12,6 +12,12 @@ import type {
   ServerDirectoryList,
   ServerFileUploadResult,
 } from "@/common/file/upload";
+import type {
+  ServerFileDeleteResult,
+  ServerFileRenameRequest,
+  ServerFileRenameResult,
+  ServerManagedFileList,
+} from "@/common/file/manage";
 
 export type PickedRecordFile = { path: string; data: Uint8Array };
 
@@ -50,8 +56,8 @@ export interface Bridge {
   openBook(path: string, json: string, sessionId?: string): Promise<BookLoadingMode>;
   getBookFilterCapabilities(path: string): Promise<BookFilterCapabilities>;
   saveBook(path: string, sessionId?: string, overwriteCurrent?: boolean): Promise<boolean>;
-  closeBookSession(sessionId: string): Promise<void>;
-  clearBook(sessionId?: string, format?: string): Promise<void>;
+  closeBookSession(sessionId: string | undefined): Promise<void>;
+  clearBook(sessionId?: string, format?: string, preserveTarget?: boolean): Promise<void>;
   searchBookMoves(sfen: string, sessionId?: string): Promise<string>;
   searchBookMovesBatch(sfens: string[], sessionId?: string): Promise<string>;
   updateBookMove(sfen: string, move: string, sessionId?: string): Promise<void>;
@@ -76,6 +82,9 @@ export interface Bridge {
   listServerDirectories(dir?: string): Promise<ServerDirectoryList>;
   createServerDirectory(parent: string, name: string): Promise<ServerDirectoryEntry>;
   uploadServerFile(path: string, file: File, overwrite?: boolean): Promise<ServerFileUploadResult>;
+  listServerManagedFiles(directory?: string): Promise<ServerManagedFileList>;
+  renameServerManagedFile(request: ServerFileRenameRequest): Promise<ServerFileRenameResult>;
+  deleteServerManagedFile(path: string, version: string): Promise<ServerFileDeleteResult>;
   searchServerKifu(
     params: KifuSearchQuery & { limit?: number; offset?: number },
   ): Promise<KifuSearchResult[]>;
@@ -92,5 +101,9 @@ export interface Bridge {
   }>;
   listServerBook(): Promise<string[]>;
   listServerPosition(): Promise<string[]>;
-  saveServerKifu(path: string, data: Uint8Array, overwriteCurrent?: boolean): Promise<boolean>;
+  saveServerKifu(
+    path: string,
+    data: Uint8Array,
+    overwriteCurrent?: boolean,
+  ): Promise<string | undefined>;
 }

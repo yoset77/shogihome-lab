@@ -40,6 +40,7 @@
           <div class="entry-header grow" @click="emit('select', entry)">
             <Icon v-if="entry.isDirectory" :icon="IconType.OPEN_FOLDER" class="entry-icon" />
             {{ entry.name }}
+            <span v-if="entry.description" class="entry-description">{{ entry.description }}</span>
           </div>
           <slot name="entry-actions" :entry="entry"></slot>
         </div>
@@ -59,6 +60,7 @@ export type ServerDirectoryEntryUI = {
   name: string;
   path: string;
   isDirectory: boolean;
+  description?: string;
 };
 
 const props = withDefaults(
@@ -164,6 +166,11 @@ const onNavigate = (path: string) => {
   min-width: 0;
   text-overflow: ellipsis;
   overflow: hidden;
+}
+.entry-description {
+  margin-left: 10px;
+  color: var(--text-color-sub);
+  font-size: 0.85em;
 }
 .server-selection-item:last-child {
   border-bottom: none;

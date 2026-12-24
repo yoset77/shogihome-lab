@@ -44,8 +44,10 @@ import {
   storeAperyBook,
 } from "./apery.js";
 import { writeStreamAtomic } from "@/server/file/atomic_stream";
+import { canonicalForComparison } from "@/server/file/path";
 import { HttpError } from "@/server/errors";
 import { isReservedServerEntryName } from "@/common/file/upload";
+import { claimBookPaths, type BookPathClaim } from "./path_claims.js";
 import {
   loadSbkBookInMemory,
   loadSbkBookOnTheFly,
@@ -72,13 +74,15 @@ type BookHandle = InMemoryBook | OnTheFlyBook;
 
 type InMemoryBook = Book & {
   type: "in-memory";
+  targetClaim?: BookPathClaim;
   saved: boolean;
   busy: boolean;
 };
 
 type OnTheFlyBook = Book & {
   type: "on-the-fly";
-  path: string;
+  targetClaim: BookPathClaim;
+  readClaim: BookPathClaim;
   file?: fs.promises.FileHandle;
   size: number;
   saved: boolean;
@@ -217,14 +221,18 @@ function storeEntry(book: BookHandle, sfen: string, entry: BookEntry): void {
   book.saved = false;
 }
 
-function emptyBook(format: BookFormat = "yane2016"): BookHandle {
+function emptyBook(format: BookFormat = "yane2016", targetClaim?: BookPathClaim): InMemoryBook {
+  const common = {
+    targetClaim,
+    saved: true,
+    busy: false,
+  };
   if (format === "apery") {
     return {
       type: "in-memory",
       format: "apery",
       entries: new Map<bigint, BookEntry>(),
-      saved: true,
-      busy: false,
+      ...common,
     };
   }
   if (format === "sbk") {
@@ -232,8 +240,7 @@ function emptyBook(format: BookFormat = "yane2016"): BookHandle {
       type: "in-memory",
       format: "sbk",
       entries: new Map<string, BookEntry>(),
-      saved: true,
-      busy: false,
+      ...common,
     };
   }
   if (format === "ybb") {
@@ -241,16 +248,14 @@ function emptyBook(format: BookFormat = "yane2016"): BookHandle {
       type: "in-memory",
       format: "ybb",
       entries: new Map<string, BookEntry>(),
-      saved: true,
-      busy: false,
+      ...common,
     };
   }
   return {
     type: "in-memory",
     format: "yane2016",
     entries: new Map<string, BookEntry>(),
-    saved: true,
-    busy: false,
+    ...common,
   };
 }
 
@@ -336,17 +341,22 @@ export function getBookFilterCapabilities(session: number): BookFilterCapabiliti
 }
 
 export async function readBookFilterCapabilities(path: string): Promise<BookFilterCapabilities> {
-  if (!(await fs.promises.lstat(path)).isFile()) {
-    throw new HttpError(404, t.serverFileNotFound);
-  }
-  const format = getFormatByPath(path);
-  if (format !== "ybb") return bookFilterCapabilities(format);
-
-  const book = await openYbbBookOnTheFly(path);
+  const claim = await claimBookPaths([path]);
   try {
-    return bookFilterCapabilities(format, book.flags);
+    if (!(await fs.promises.lstat(path)).isFile()) {
+      throw new HttpError(404, t.serverFileNotFound);
+    }
+    const format = getFormatByPath(path);
+    if (format !== "ybb") return bookFilterCapabilities(format);
+
+    const book = await openYbbBookOnTheFly(path);
+    try {
+      return bookFilterCapabilities(format, book.flags);
+    } finally {
+      await book.file.close();
+    }
   } finally {
-    await book.file.close();
+    claim.release();
   }
 }
 
@@ -361,14 +371,19 @@ function closeWriteStream(stream: fs.WriteStream): Promise<void> {
 }
 
 // Build a new on-the-fly book without touching any existing session state.
-// readPath is the file to read from and sessionPath is the path recorded in the
-// session. They differ when the book is prepared from a temporary file that is
-// published to sessionPath afterwards.
+// When rebuilding from a temporary file, the claim belongs to the final path.
 async function buildOnTheFlyBook(
   format: BookFormat,
   readPath: string,
-  sessionPath: string,
+  claim: BookPathClaim,
 ): Promise<OnTheFlyBook> {
+  const common = {
+    type: "on-the-fly" as const,
+    targetClaim: claim,
+    readClaim: claim,
+    saved: true,
+    busy: false,
+  };
   if (format === "sbk") {
     let book: SbkBook;
     try {
@@ -382,23 +397,14 @@ async function buildOnTheFlyBook(
       throw error;
     }
     return {
-      type: "on-the-fly",
-      path: sessionPath,
+      ...common,
       size: book.rawData!.byteLength,
-      saved: true,
-      busy: false,
       ...book,
     };
   }
   if (format === "ybb") {
     const book = await openYbbBookOnTheFly(readPath);
-    return {
-      type: "on-the-fly",
-      path: sessionPath,
-      saved: true,
-      busy: false,
-      ...book,
-    };
+    return { ...common, ...book };
   }
   const file = await fs.promises.open(readPath, "r");
   try {
@@ -409,23 +415,19 @@ async function buildOnTheFlyBook(
     ) {
       throw new HttpError(422, t.serverBookNotOrdered);
     }
-    const common = {
-      type: "on-the-fly" as const,
-      path: sessionPath,
-      file,
-      size,
-      saved: true,
-      busy: false,
-    };
     if (format === "yane2016") {
       return {
         ...common,
+        file,
+        size,
         format: "yane2016",
         entries: new Map<string, BookEntry>(),
       };
     }
     return {
       ...common,
+      file,
+      size,
       format: "apery",
       entries: new Map<bigint, BookEntry>(),
     };
@@ -435,26 +437,27 @@ async function buildOnTheFlyBook(
   }
 }
 
-// Replace the session with the given book. The old book handle is closed
-// asynchronously and must not be used afterwards. The busy flag is carried
-// over to the new book; the caller of the save keeps it until it finishes.
-function switchBook(session: number, oldBook: BookHandle, newBook: BookHandle): void {
-  newBook.busy = true;
-  bookFiles.set(session, newBook);
-  if (oldBook.type === "on-the-fly" && oldBook.file) {
-    oldBook.file.close().catch((e) => {
-      getAppLogger().warn("Failed to close the replaced book file handle: %s", e);
-    });
-  }
+function findBookPathClaim(book: BookHandle, filePath: string): BookPathClaim | undefined {
+  const key = canonicalForComparison(filePath);
+  if (book.targetClaim?.paths.has(key)) return book.targetClaim;
+  if (book.type === "on-the-fly" && book.readClaim.paths.has(key)) return book.readClaim;
 }
 
-async function openBookOnTheFly(path: string, size: number): Promise<BookHandle> {
+async function openBookOnTheFly(
+  path: string,
+  size: number,
+  claim: BookPathClaim,
+): Promise<BookHandle> {
   getAppLogger().info("Loading book on-the-fly: path=%s size=%d", path, size);
   const format = getFormatByPath(path);
-  return buildOnTheFlyBook(format, path, path);
+  return buildOnTheFlyBook(format, path, claim);
 }
 
-async function openBookInMemory(path: string, size: number): Promise<BookHandle> {
+async function openBookInMemory(
+  path: string,
+  size: number,
+  claim: BookPathClaim,
+): Promise<BookHandle> {
   getAppLogger().info("Loading book in-memory: path=%s size=%d", path, size);
   let file: ReadStream | undefined;
   try {
@@ -481,6 +484,7 @@ async function openBookInMemory(path: string, size: number): Promise<BookHandle>
     }
     return {
       type: "in-memory",
+      targetClaim: claim,
       saved: true,
       busy: false,
       ...book,
@@ -501,27 +505,33 @@ export async function openBook(
   path: string,
   options?: BookLoadingOptions,
 ): Promise<"in-memory" | "on-the-fly"> {
-  const stat = await fs.promises.lstat(path);
-  if (!stat.isFile()) {
-    throw new HttpError(404, t.serverFileNotFound);
-  }
+  const claim = await claimBookPaths([path]);
+  try {
+    const stat = await fs.promises.lstat(path);
+    if (!stat.isFile()) {
+      throw new HttpError(404, t.serverFileNotFound);
+    }
 
-  const size = stat.size;
-  const format = getFormatByPath(path);
-  const thresholdMB =
-    format === "sbk" ? options?.sbkOnTheFlyThresholdMB : options?.onTheFlyThresholdMB;
-  if (format === "sbk" && size > MAX_SBK_BOOK_SIZE_BYTES) {
-    throw new HttpError(413, t.serverBookTooLarge);
+    const size = stat.size;
+    const format = getFormatByPath(path);
+    const thresholdMB =
+      format === "sbk" ? options?.sbkOnTheFlyThresholdMB : options?.onTheFlyThresholdMB;
+    if (format === "sbk" && size > MAX_SBK_BOOK_SIZE_BYTES) {
+      throw new HttpError(413, t.serverBookTooLarge);
+    }
+    const onTheFly = thresholdMB !== undefined && size > thresholdMB * 1024 * 1024;
+    async function openAndReplace() {
+      const candidate = onTheFly
+        ? await openBookOnTheFly(path, size, claim)
+        : await openBookInMemory(path, size, claim);
+      replaceBook(session, candidate);
+      return onTheFly ? ("on-the-fly" as const) : ("in-memory" as const);
+    }
+    return await (format === "sbk" ? runSbkBuild(openAndReplace) : openAndReplace());
+  } catch (error) {
+    claim.release();
+    throw error;
   }
-  const onTheFly = thresholdMB !== undefined && size > thresholdMB * 1024 * 1024;
-  async function openAndReplace() {
-    const candidate = onTheFly
-      ? await openBookOnTheFly(path, size)
-      : await openBookInMemory(path, size);
-    replaceBook(session, candidate);
-    return onTheFly ? ("on-the-fly" as const) : ("in-memory" as const);
-  }
-  return format === "sbk" ? runSbkBuild(openAndReplace) : openAndReplace();
 }
 
 export async function openBookAsNewSession(
@@ -539,13 +549,27 @@ export function initBookSession(session: number): void {
   }
 }
 
+function disposeBook(book: BookHandle, keep?: BookPathClaim): void {
+  if (book.type === "on-the-fly") {
+    book.file?.close().catch((e) => {
+      getAppLogger().warn("Failed to close book file handle: %s", e);
+    });
+    if (book.readClaim !== book.targetClaim && book.readClaim !== keep) book.readClaim.release();
+  }
+  if (book.targetClaim !== keep) book.targetClaim?.release();
+}
+
 export function closeBookSession(session: number): void {
-  clearBook(session);
+  const book = bookFiles.get(session);
+  if (book) {
+    disposeBook(book);
+  }
   bookFiles.delete(session);
 }
 
 function replaceBook(session: number, newBook: BookHandle) {
-  clearBook(session);
+  const previous = bookFiles.get(session);
+  if (previous) disposeBook(previous, newBook.targetClaim);
   bookFiles.set(session, newBook);
 }
 
@@ -632,6 +656,7 @@ async function saveBookOverwriteOnTheFly(
   session: number,
   book: OnTheFlyBook,
   filePath: string,
+  claim: BookPathClaim,
   validateDestination?: () => boolean,
 ): Promise<void> {
   getAppLogger().info("Overwriting on-the-fly book atomically: path=%s", filePath);
@@ -652,7 +677,7 @@ async function saveBookOverwriteOnTheFly(
         const rebuildStartedAt = Date.now();
         // Validate before publishing: normalizing SFEN ply during a merge
         // can produce duplicate keys even when the original lines were ordered.
-        prepared = await buildOnTheFlyBook(book.format, tempFilePath, filePath);
+        prepared = await buildOnTheFlyBook(book.format, tempFilePath, claim);
         getAppLogger().info(
           "On-the-fly book rebuild completed: path=%s elapsedMs=%d totalElapsedMs=%d",
           filePath,
@@ -667,7 +692,8 @@ async function saveBookOverwriteOnTheFly(
           getAppLogger().error("Prepared book is missing after publishing: %s", filePath);
           return;
         }
-        switchBook(session, book, prepared);
+        prepared.busy = true;
+        replaceBook(session, prepared);
         prepared = undefined;
       },
     });
@@ -692,21 +718,28 @@ export async function saveBook(
   if (book.busy) {
     throw new HttpError(409, t.processingPleaseWait);
   }
-  // on-the-fly ブックが読み込み元のファイルへ上書き保存する場合は、
-  // 一時ファイルへの書き出しと atomic な rename でセッションを
-  // 新しい内容へ切り替える。
-  const overwriteOnTheFly =
-    book.type === "on-the-fly" && path.resolve(book.path) === path.resolve(filePath);
-  if (overwriteOnTheFly && options?.overwrite === false)
-    throw new HttpError(409, t.serverFileExists);
-
+  const existingClaim = findBookPathClaim(book, filePath);
   book.busy = true;
+  let destinationClaim: BookPathClaim | undefined;
   try {
-    if (overwriteOnTheFly) {
+    if (book.type === "on-the-fly" && existingClaim) {
+      if (options?.overwrite === false) throw new HttpError(409, t.serverFileExists);
       const overwrite = () =>
-        saveBookOverwriteOnTheFly(session, book, filePath, options?.validateDestination);
+        saveBookOverwriteOnTheFly(
+          session,
+          book,
+          filePath,
+          existingClaim,
+          options?.validateDestination,
+        );
       await (book.format === "sbk" ? runSbkBuild(overwrite) : overwrite());
     } else {
+      if (!existingClaim) {
+        destinationClaim = await claimBookPaths([filePath]);
+        if (bookFiles.get(session) !== book) {
+          throw new HttpError(409, t.processingPleaseWait);
+        }
+      }
       await writeStreamAtomic(filePath, (file) => writeBook(book, filePath, file), {
         encoding: "utf-8",
         highWaterMark: 1024 * 1024,
@@ -716,10 +749,25 @@ export async function saveBook(
             throw new HttpError(403, t.serverInvalidDestination);
           }
         },
+        onPublished: () => {
+          if (bookFiles.get(session) !== book) {
+            getAppLogger().warn("Book session changed while publishing: %d", session);
+            return;
+          }
+          book.saved = true;
+          if (destinationClaim) {
+            // A save-as keeps the original source while the book still reads it.
+            if (book.type === "in-memory" || book.targetClaim !== book.readClaim) {
+              book.targetClaim?.release();
+            }
+            book.targetClaim = destinationClaim;
+            destinationClaim = undefined;
+          }
+        },
       });
-      book.saved = true;
     }
   } finally {
+    destinationClaim?.release();
     // The session may have been switched to a new book by the overwrite save.
     const current = bookFiles.get(session);
     if (current) {
@@ -729,14 +777,13 @@ export async function saveBook(
 }
 
 export function clearBook(session: number, format?: BookFormat): void {
-  const book = bookFiles.get(session);
-  if (!book) {
-    return;
-  }
-  if (book.type === "on-the-fly") {
-    book.file?.close();
-  }
-  bookFiles.set(session, emptyBook(format));
+  replaceBook(session, emptyBook(format));
+}
+
+// Reset edits while keeping the current file protected as the session target.
+export function resetBook(session: number, format?: BookFormat): void {
+  const book = getBook(session);
+  replaceBook(session, emptyBook(format ?? book.format, book.targetClaim));
 }
 
 export async function searchBookMoves(session: number, sfen: string): Promise<CommonBookMove[]> {

@@ -90,6 +90,8 @@ export class BookSessionStore {
   private reloadVersion = 0;
   private formatInitPromise: Promise<void> | undefined;
   private initializedFormat: BookFormat | undefined;
+  // Clearing the new book resets its format but keeps the server session alive.
+  private defaultSessionInitialized = false;
 
   constructor(
     // Undefined means the server's default session which is not bound to any file.
@@ -122,6 +124,7 @@ export class BookSessionStore {
     this.formatInitPromise = initializing;
     try {
       await initializing;
+      this.defaultSessionInitialized = true;
     } catch (error) {
       if (this.formatInitPromise === initializing) {
         this.formatInitPromise = undefined;
@@ -316,7 +319,7 @@ export class BookSessionStore {
   }
 
   async close(): Promise<void> {
-    if (!this.sessionId) {
+    if (this.sessionId === undefined && !this.defaultSessionInitialized) {
       return;
     }
     if (this.closing || this.closed) {
@@ -601,6 +604,13 @@ export class BookStore {
     }
   }
 
+  // Best-effort release for page unload. Abandoned sessions expire server-side.
+  releaseSessionsOnUnload(): void {
+    for (const book of [...this.books, this.defaultSession]) {
+      void book.close().catch(() => undefined);
+    }
+  }
+
   onChangePosition(record: ImmutableRecord): void {
     this.record = record;
     this.sessions.forEach((book) => {
@@ -714,12 +724,12 @@ export class BookStore {
           return;
         }
         useBusyState().retain();
-        // Always send the format explicitly so that a reset of an expired
-        // session keeps the original format instead of falling back to the
-        // server-side default.
         const format = book.format;
-        api
-          .clearBook(book.sessionId, format)
+        const reset =
+          book === this.defaultSession
+            ? api.clearBook(undefined, format)
+            : api.resetBook(book.sessionId, format);
+        reset
           .then(async () => {
             if (book === this.defaultSession) {
               book.reset(format);

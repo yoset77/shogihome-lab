@@ -112,6 +112,12 @@ function addHistory(keyword: string, p1: string, p2: string) {
   }
 }
 
+function clearSearchResults() {
+  searchResults.value = [];
+  searchResultCount.value = 0;
+  lastExecutedSearch.value = undefined;
+}
+
 export function useServerKifuStore() {
   return {
     activeTab,
@@ -136,5 +142,6 @@ export function useServerKifuStore() {
     triggerSearchRecord,
     resetSearchFilters,
     addHistory,
+    clearSearchResults,
   };
 }
