@@ -186,6 +186,24 @@ describe("renderer/ipc/api", () => {
     expect(init?.method).toBe("DELETE");
   });
 
+  it("deletes a server directory by path", async () => {
+    const { default: api } = await import("@/renderer/ipc/api.js");
+    const result = { path: "games/archive" };
+    globalThis.fetch = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify(result), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    ) as unknown as typeof fetch;
+
+    await expect(api.deleteServerManagedDirectory("games/archive")).resolves.toEqual(result);
+    const [url, init] = vi.mocked(globalThis.fetch).mock.calls[0];
+    const parsed = new URL(String(url));
+    expect(parsed.pathname).toBe("/api/kifu/directories");
+    expect(parsed.searchParams.get("path")).toBe("games/archive");
+    expect(init?.method).toBe("DELETE");
+  });
+
   it("creates a server directory with a separate parent and name", async () => {
     const { default: api } = await import("@/renderer/ipc/api.js");
     await api.createServerDirectory("games", "2026");

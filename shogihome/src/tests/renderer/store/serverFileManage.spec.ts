@@ -6,6 +6,7 @@ const apiMock = vi.hoisted(() => ({
   listServerManagedFiles: vi.fn(),
   renameServerManagedFile: vi.fn(),
   deleteServerManagedFile: vi.fn(),
+  deleteServerManagedDirectory: vi.fn(),
   createServerDirectory: vi.fn(),
 }));
 const storeMock = vi.hoisted(() => ({
@@ -25,6 +26,7 @@ vi.mock("@/renderer/store/error", () => ({ useErrorStore: () => errorMock }));
 vi.mock("@/renderer/store/toast", () => ({ useToastStore: () => toastMock }));
 
 import {
+  deleteManagedServerDirectory,
   deleteManagedServerFile,
   listManagedServerFiles,
   renameManagedServerFile,
@@ -106,6 +108,16 @@ describe("store/serverFileManage", () => {
     await deleteManagedServerFile("positions.sfen", "v1");
 
     expect(storeMock.applyServerKifuRename).not.toHaveBeenCalled();
+    expect(storeMock.applyServerKifuDeletion).not.toHaveBeenCalled();
+    expect(kifuMock.clearSearchResults).not.toHaveBeenCalled();
+  });
+
+  it("deletes an empty directory through the server API", async () => {
+    const result = { path: "games/archive" };
+    apiMock.deleteServerManagedDirectory.mockResolvedValue(result);
+
+    await expect(deleteManagedServerDirectory("games/archive")).resolves.toEqual(result);
+    expect(apiMock.deleteServerManagedDirectory).toHaveBeenCalledWith("games/archive");
     expect(storeMock.applyServerKifuDeletion).not.toHaveBeenCalled();
     expect(kifuMock.clearSearchResults).not.toHaveBeenCalled();
   });
@@ -228,6 +240,34 @@ describe("store/serverFileManage", () => {
     resolveLoad(rootList);
     await expect(first).resolves.toBe(true);
     expect(manager.path).toBe("");
+  });
+
+  it("deletes an empty directory, shows a toast, and reloads the list", async () => {
+    apiMock.listServerManagedFiles
+      .mockResolvedValueOnce(rootList)
+      .mockResolvedValueOnce({ ...rootList, directories: [] });
+    apiMock.deleteServerManagedDirectory.mockResolvedValue({ path: "books" });
+    const manager = new ServerFileManageStore();
+    await manager.navigate("");
+
+    await manager.deleteDirectory(rootList.directories[0]);
+
+    expect(apiMock.deleteServerManagedDirectory).toHaveBeenCalledWith("books");
+    expect(toastMock.success).toHaveBeenCalledWith(t.serverDirectoryDeleted("books"));
+    expect(manager.directories).toEqual([]);
+  });
+
+  it("keeps the directory row when the server rejects deletion", async () => {
+    apiMock.listServerManagedFiles.mockResolvedValue(rootList);
+    apiMock.deleteServerManagedDirectory.mockRejectedValue(new Error("directory is not empty"));
+    const manager = new ServerFileManageStore();
+    await manager.navigate("");
+
+    await manager.deleteDirectory(rootList.directories[0]);
+
+    expect(errorMock.add).toHaveBeenCalledWith(new Error("directory is not empty"));
+    expect(manager.directories).toEqual(rootList.directories);
+    expect(apiMock.listServerManagedFiles).toHaveBeenCalledOnce();
   });
 
   it("creates a directory in the current folder and reloads the list", async () => {

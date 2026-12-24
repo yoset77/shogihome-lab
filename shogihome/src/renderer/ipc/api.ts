@@ -19,6 +19,7 @@ import type {
   ServerFileUploadResult,
 } from "@/common/file/upload";
 import type {
+  ServerDirectoryDeleteResult,
   ServerFileDeleteResult,
   ServerFileRenameRequest,
   ServerFileRenameResult,
@@ -110,6 +111,7 @@ export interface API {
   listServerManagedFiles(directory?: string): Promise<ServerManagedFileList>;
   renameServerManagedFile(request: ServerFileRenameRequest): Promise<ServerFileRenameResult>;
   deleteServerManagedFile(path: string, version: string): Promise<ServerFileDeleteResult>;
+  deleteServerManagedDirectory(path: string): Promise<ServerDirectoryDeleteResult>;
   searchServerKifu(params: {
     sfen?: string;
     keyword?: string;
@@ -288,6 +290,9 @@ const api: API = {
   },
   deleteServerManagedFile(path: string, version: string): Promise<ServerFileDeleteResult> {
     return bridge.deleteServerManagedFile(path, version);
+  },
+  deleteServerManagedDirectory(path: string): Promise<ServerDirectoryDeleteResult> {
+    return bridge.deleteServerManagedDirectory(path);
   },
   async searchServerKifu(
     params: KifuSearchQuery & { limit?: number; offset?: number },

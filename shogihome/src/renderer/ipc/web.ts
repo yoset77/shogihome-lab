@@ -36,6 +36,7 @@ import {
   type ServerFileUploadResult,
 } from "@/common/file/upload";
 import type {
+  ServerDirectoryDeleteResult,
   ServerFileDeleteResult,
   ServerFileRenameRequest,
   ServerFileRenameResult,
@@ -684,6 +685,11 @@ export const webAPI: Bridge = {
   async deleteServerManagedFile(path: string, version: string): Promise<ServerFileDeleteResult> {
     return await parseJsonResponse(
       await apiClient.api.kifu.delete.$delete({ query: { path, version } }),
+    );
+  },
+  async deleteServerManagedDirectory(path: string): Promise<ServerDirectoryDeleteResult> {
+    return await parseJsonResponse(
+      await apiClient.api.kifu.directories.$delete({ query: { path } }),
     );
   },
   async searchServerKifu(

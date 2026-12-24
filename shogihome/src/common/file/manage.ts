@@ -34,3 +34,7 @@ export interface ServerFileDeleteResult {
   path: string;
   kind: ServerFileKind;
 }
+
+export interface ServerDirectoryDeleteResult {
+  path: string;
+}

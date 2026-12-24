@@ -777,6 +777,11 @@ export const en: Texts = {
   serverFileKindSfen: "SFEN",
   deleteServerFileConfirm: (path: string) =>
     `The following file will be deleted. This cannot be undone.\n${path}`,
+  deleteServerDirectoryConfirm: (path: string) =>
+    `The following empty folder will be deleted. Folders that are not empty cannot be deleted. This cannot be undone.\n${path}`,
+  deleteEmptyServerDirectory: "Delete empty folder",
+  serverDirectoryNotEmpty: "The folder is not empty and cannot be deleted.",
+  serverDirectoryDeleted: (path: string) => `Folder deleted: ${path}`,
   serverFileRenameUnchanged: "The file name has not changed.",
   serverFileChanged: "The file has changed. Reload the list and try again.",
   serverFileChangedConfirm: "The file has changed. Review the latest list and try again.",

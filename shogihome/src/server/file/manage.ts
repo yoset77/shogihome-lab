@@ -8,6 +8,7 @@ import {
   type ServerFileKind,
 } from "@/common/file/upload";
 import type {
+  ServerDirectoryDeleteResult,
   ServerFileDeleteResult,
   ServerFileRenameResult,
   ServerManagedFileEntry,
@@ -356,6 +357,45 @@ export async function renameManagedFile(
     releaseMutation();
     if (linked) clearKifuListCache();
   }
+}
+
+const mapDirectoryDeleteError = (error: unknown, relPath: string): unknown => {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  if (code === "ENOENT" || code === "ENOTDIR") {
+    return new HttpError(404, t.directoryNotFound(relPath));
+  }
+  if (code === "ENOTEMPTY" || code === "EEXIST") {
+    return new HttpError(409, t.serverDirectoryNotEmpty);
+  }
+  if (
+    code === "EBUSY" ||
+    code === "ELOCKED" ||
+    (process.platform === "win32" && (code === "EPERM" || code === "EACCES"))
+  ) {
+    return new HttpError(409, t.serverFileLockConflict);
+  }
+  return error;
+};
+
+export async function deleteManagedDirectory(
+  baseDir: string,
+  relPath: string,
+): Promise<ServerDirectoryDeleteResult> {
+  const normalizedPath = normalizePath(relPath);
+  if (!normalizedPath || normalizedPath.split("/").some((part) => !isValidServerEntryName(part))) {
+    throw new HttpError(403, t.serverInvalidDestination);
+  }
+  const fullPath = resolveKifuDirectory(baseDir, normalizedPath);
+  if (!fullPath) {
+    throw new HttpError(404, t.directoryNotFound(relPath));
+  }
+  try {
+    await fs.promises.rmdir(fullPath);
+    clearKifuListCache();
+  } catch (error) {
+    throw mapDirectoryDeleteError(error, relPath);
+  }
+  return { path: normalizePath(path.relative(baseDir, fullPath)) };
 }
 
 export async function deleteManagedFile(

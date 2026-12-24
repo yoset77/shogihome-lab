@@ -2,6 +2,7 @@ import { reactive, UnwrapNestedRefs } from "vue";
 import { normalizePath } from "@/common/helpers/path";
 import { getServerFileKind, isValidServerEntryName } from "@/common/file/upload";
 import type {
+  ServerDirectoryDeleteResult,
   ServerFileDeleteResult,
   ServerFileRenameRequest,
   ServerFileRenameResult,
@@ -65,6 +66,10 @@ export async function deleteManagedServerFile(
     useServerKifuStore().clearSearchResults();
   }
   return result;
+}
+
+export function deleteManagedServerDirectory(path: string): Promise<ServerDirectoryDeleteResult> {
+  return api.deleteServerManagedDirectory(path);
 }
 
 const formatError = (error: unknown): string =>
@@ -192,6 +197,19 @@ export class ServerFileManageStore {
           this.clearRename();
         }
         useToastStore().success(t.serverFileDeleted(result.path));
+        await this.fetchDirectory(this.path, false);
+      } catch (error) {
+        useErrorStore().add(error);
+      }
+    });
+  }
+
+  async deleteDirectory(target: ServerManagedDirectoryEntry): Promise<void> {
+    if (this.processing) return;
+    await this.runOperation(async () => {
+      try {
+        const result = await deleteManagedServerDirectory(target.path);
+        useToastStore().success(t.serverDirectoryDeleted(result.path));
         await this.fetchDirectory(this.path, false);
       } catch (error) {
         useErrorStore().add(error);

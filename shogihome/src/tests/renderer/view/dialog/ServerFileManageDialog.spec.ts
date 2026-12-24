@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   list: vi.fn(),
   rename: vi.fn(),
   delete: vi.fn(),
+  deleteDirectory: vi.fn(),
   createDirectory: vi.fn(),
   listBooks: vi.fn(),
   uploadFile: vi.fn(),
@@ -49,6 +50,7 @@ vi.mock("@/renderer/ipc/api", () => ({
     listServerManagedFiles: mocks.list,
     renameServerManagedFile: mocks.rename,
     deleteServerManagedFile: mocks.delete,
+    deleteServerManagedDirectory: mocks.deleteDirectory,
     createServerDirectory: mocks.createDirectory,
     listServerBook: mocks.listBooks,
     uploadServerFile: mocks.uploadFile,
@@ -114,7 +116,12 @@ describe("ServerFileManageDialog", () => {
     await flushPromises();
 
     const directory = fileItem(wrapper, "books");
-    expect(directory.findAll("button")).toHaveLength(0);
+    const directoryActions = directory.findAll("button");
+    expect(directoryActions).toHaveLength(1);
+    expect(directoryActions[0].attributes("aria-label")).toBe(t.deleteEmptyServerDirectory);
+    expect(directoryActions[0].attributes("title")).toBe(t.deleteEmptyServerDirectory);
+    expect(directoryActions[0].findComponent({ name: "Icon" }).exists()).toBe(true);
+    expect(fileItem(wrapper, t.rootDirectory).findAll("button")).toHaveLength(0);
     const kifu = fileItem(wrapper, "game.kif");
     expect(kifu.text()).toContain(t.serverFileKindKifu);
     const actions = kifu.findAll("button");
@@ -299,6 +306,50 @@ describe("ServerFileManageDialog", () => {
     expect(mocks.showToast).toHaveBeenCalledWith(t.serverFileDeleted("game.kif"));
     expect(mocks.list).toHaveBeenCalledTimes(2);
     expect(wrapper.text()).not.toContain("game.kif");
+  });
+
+  it("confirms empty-folder deletion with the warning and preserves the row on failure", async () => {
+    mocks.deleteDirectory.mockRejectedValueOnce(new Error("folder is not empty"));
+    const wrapper = mountDialog();
+    await flushPromises();
+
+    const deleteButton = fileItem(wrapper, "books")
+      .findAll("button")
+      .find((item) => item.attributes("aria-label") === t.deleteEmptyServerDirectory)!;
+    await deleteButton.trigger("click");
+    expect(mocks.showConfirmation).toHaveBeenCalledOnce();
+    const confirmation = mocks.showConfirmation.mock.calls[0][0];
+    expect(confirmation.message).toBe(t.deleteServerDirectoryConfirm("server://books"));
+
+    confirmation.onOk();
+    await flushPromises();
+    expect(mocks.deleteDirectory).toHaveBeenCalledWith("books");
+    expect(mocks.addError).toHaveBeenCalledWith(new Error("folder is not empty"));
+    expect(mocks.list).toHaveBeenCalledTimes(1);
+    expect(fileItem(wrapper, "books")).toBeDefined();
+    expect(mocks.applyDeletion).not.toHaveBeenCalled();
+    expect(mocks.clearSearchResults).not.toHaveBeenCalled();
+  });
+
+  it("reloads the list and shows a toast after empty-folder deletion succeeds", async () => {
+    mocks.deleteDirectory.mockResolvedValueOnce({ path: "books" });
+    mocks.list.mockResolvedValueOnce(rootList).mockResolvedValueOnce({
+      ...rootList,
+      directories: [],
+    });
+    const wrapper = mountDialog();
+    await flushPromises();
+
+    const deleteButton = fileItem(wrapper, "books")
+      .findAll("button")
+      .find((item) => item.attributes("aria-label") === t.deleteEmptyServerDirectory)!;
+    await deleteButton.trigger("click");
+    mocks.showConfirmation.mock.calls[0][0].onOk();
+    await flushPromises();
+    expect(mocks.deleteDirectory).toHaveBeenCalledWith("books");
+    expect(mocks.showToast).toHaveBeenCalledWith(t.serverDirectoryDeleted("books"));
+    expect(mocks.list).toHaveBeenCalledTimes(2);
+    expect(wrapper.text()).not.toContain("books");
   });
 
   it("creates a new folder in the current directory", async () => {
