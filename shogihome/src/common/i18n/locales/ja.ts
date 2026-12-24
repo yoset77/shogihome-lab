@@ -770,6 +770,11 @@ export const ja: Texts = {
   serverFileKindSfen: "SFEN",
   deleteServerFileConfirm: (path: string) =>
     `次のファイルを削除します。この操作は元に戻せません。\n${path}`,
+  deleteServerDirectoryConfirm: (path: string) =>
+    `次の空フォルダを削除します。フォルダが空ではない場合は削除できません。この操作は元に戻せません。\n${path}`,
+  deleteEmptyServerDirectory: "空フォルダを削除",
+  serverDirectoryNotEmpty: "フォルダが空ではないため削除できません。",
+  serverDirectoryDeleted: (path: string) => `フォルダを削除しました: ${path}`,
   serverFileRenameUnchanged: "ファイル名が変更されていません。",
   serverFileChanged: "ファイルが変更されました。一覧を再読み込みしてください。",
   serverFileChangedConfirm:

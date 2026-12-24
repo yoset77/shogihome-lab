@@ -4,6 +4,7 @@ import path from "node:path";
 import { finished } from "node:stream/promises";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
+  ServerDirectoryDeleteResult,
   ServerFileDeleteResult,
   ServerFileRenameResult,
   ServerManagedFileList,
@@ -72,6 +73,15 @@ async function deleteViaApi(relPath: string, version: string) {
     app,
     "DELETE",
     `/api/kifu/delete?path=${encodeURIComponent(relPath)}&version=${encodeURIComponent(version)}`,
+    { host },
+  );
+}
+
+async function deleteDirectoryViaApi(relPath: string) {
+  return await requestApp(
+    app,
+    "DELETE",
+    `/api/kifu/directories?path=${encodeURIComponent(relPath)}`,
     { host },
   );
 }
@@ -219,6 +229,74 @@ describe("server/file/manage", () => {
     expect(response.body as unknown as ServerFileDeleteResult).toEqual({ path: relPath, kind });
     expect(fs.existsSync(path.join(tempKifuDir, relPath))).toBe(false);
     expect((await listFiles()).files).toEqual([]);
+  });
+
+  it("deletes only empty directories and returns their normalized paths", async () => {
+    fs.mkdirSync(path.join(tempKifuDir, "games", "archive"), { recursive: true });
+
+    const nested = await deleteDirectoryViaApi("games\\archive");
+    expect(nested.status).toBe(200);
+    expect(nested.body as unknown as ServerDirectoryDeleteResult).toEqual({
+      path: "games/archive",
+    });
+    expect(fs.existsSync(path.join(tempKifuDir, "games", "archive"))).toBe(false);
+
+    const parent = await deleteDirectoryViaApi("games");
+    expect(parent.status).toBe(200);
+    expect(parent.body as unknown as ServerDirectoryDeleteResult).toEqual({ path: "games" });
+    expect((await listFiles()).directories).toEqual([]);
+  });
+
+  it("rejects non-empty folders even when their contents are not listed", async () => {
+    putFile("visible/game.kif");
+    putFile("hidden-only/.secret");
+    putFile("unsupported-only/note.txt");
+
+    for (const dir of ["visible", "hidden-only", "unsupported-only"]) {
+      const response = await deleteDirectoryViaApi(dir);
+      expect(response.status).toBe(409);
+      expect(response.textBody).toBe(t.serverDirectoryNotEmpty);
+      expect(fs.existsSync(path.join(tempKifuDir, dir))).toBe(true);
+    }
+    expect(fs.readFileSync(path.join(tempKifuDir, "visible", "game.kif"), "utf8")).toBe(
+      "content of visible/game.kif",
+    );
+  });
+
+  it("rejects invalid, missing, file, and symlink directory targets", async () => {
+    fs.mkdirSync(path.join(tempKifuDir, "empty"));
+    putFile("game.kif");
+    fs.mkdirSync(path.join(tempKifuDir, "target"));
+    fs.symlinkSync(path.join(tempKifuDir, "target"), path.join(tempKifuDir, "alias"), "dir");
+
+    for (const dir of ["../outside", "empty/.", "empty/", "bad:name", ".hidden", "folder.lock"]) {
+      expect((await deleteDirectoryViaApi(dir)).status).toBe(403);
+    }
+    expect((await deleteDirectoryViaApi(".")).status).toBe(403);
+    expect((await deleteDirectoryViaApi("/")).status).toBe(403);
+
+    const missing = await deleteDirectoryViaApi("missing");
+    expect(missing.status).toBe(404);
+    expect(missing.textBody).toBe(t.directoryNotFound("missing"));
+
+    expect((await deleteDirectoryViaApi("game.kif")).status).toBe(404);
+    expect((await deleteDirectoryViaApi("alias")).status).toBe(404);
+    expect((await requestApp(app, "DELETE", "/api/kifu/directories", { host })).status).toBe(400);
+    expect(fs.existsSync(path.join(tempKifuDir, "empty"))).toBe(true);
+    expect(fs.existsSync(path.join(tempKifuDir, "game.kif"))).toBe(true);
+    expect(fs.existsSync(path.join(tempKifuDir, "target"))).toBe(true);
+    expect(fs.lstatSync(path.join(tempKifuDir, "alias")).isSymbolicLink()).toBe(true);
+  });
+
+  it("requires an allowed Origin for empty directory deletion", async () => {
+    fs.mkdirSync(path.join(tempKifuDir, "empty"));
+
+    const response = await requestApp(app, "DELETE", "/api/kifu/directories?path=empty", {
+      host,
+      omitOrigin: true,
+    });
+    expect(response.status).toBe(403);
+    expect(fs.existsSync(path.join(tempKifuDir, "empty"))).toBe(true);
   });
 
   it("rejects invalid names, extension changes, and unchanged names", async () => {

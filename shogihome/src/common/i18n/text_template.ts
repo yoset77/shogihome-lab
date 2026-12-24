@@ -726,6 +726,10 @@ export type Texts = {
   serverFileKindBook: string;
   serverFileKindSfen: string;
   deleteServerFileConfirm: (path: string) => string;
+  deleteServerDirectoryConfirm: (path: string) => string;
+  deleteEmptyServerDirectory: string;
+  serverDirectoryNotEmpty: string;
+  serverDirectoryDeleted: (path: string) => string;
   serverFileRenameUnchanged: string;
   serverFileChanged: string;
   serverFileChangedConfirm: string;

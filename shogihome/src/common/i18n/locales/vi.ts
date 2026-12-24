@@ -771,6 +771,11 @@ export const vi: Texts = {
   serverFileKindSfen: "SFEN",
   deleteServerFileConfirm: (path: string) =>
     `Sẽ xóa tệp sau. Không thể hoàn tác thao tác này.\n${path}`,
+  deleteServerDirectoryConfirm: (path: string) =>
+    `Sẽ xóa thư mục trống sau. Không thể xóa thư mục không trống. Không thể hoàn tác thao tác này.\n${path}`,
+  deleteEmptyServerDirectory: "Xóa thư mục trống",
+  serverDirectoryNotEmpty: "Không thể xóa vì thư mục không trống.",
+  serverDirectoryDeleted: (path: string) => `Đã xóa thư mục: ${path}`,
   serverFileRenameUnchanged: "Tên tệp không thay đổi.",
   serverFileChanged: "Tệp đã thay đổi. Hãy tải lại danh sách và thử lại.",
   serverFileChangedConfirm: "Tệp đã thay đổi. Hãy kiểm tra danh sách mới nhất và thử lại.",

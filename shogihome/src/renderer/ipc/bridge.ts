@@ -13,6 +13,7 @@ import type {
   ServerFileUploadResult,
 } from "@/common/file/upload";
 import type {
+  ServerDirectoryDeleteResult,
   ServerFileDeleteResult,
   ServerFileRenameRequest,
   ServerFileRenameResult,
@@ -85,6 +86,7 @@ export interface Bridge {
   listServerManagedFiles(directory?: string): Promise<ServerManagedFileList>;
   renameServerManagedFile(request: ServerFileRenameRequest): Promise<ServerFileRenameResult>;
   deleteServerManagedFile(path: string, version: string): Promise<ServerFileDeleteResult>;
+  deleteServerManagedDirectory(path: string): Promise<ServerDirectoryDeleteResult>;
   searchServerKifu(
     params: KifuSearchQuery & { limit?: number; offset?: number },
   ): Promise<KifuSearchResult[]>;

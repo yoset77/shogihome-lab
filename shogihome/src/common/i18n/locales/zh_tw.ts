@@ -754,6 +754,11 @@ export const zh_tw: Texts = {
   serverFileKindBook: "定跡",
   serverFileKindSfen: "SFEN",
   deleteServerFileConfirm: (path: string) => `將刪除下列檔案。此操作無法復原。\n${path}`,
+  deleteServerDirectoryConfirm: (path: string) =>
+    `將刪除下列空資料夾。非空資料夾無法刪除。此操作無法復原。\n${path}`,
+  deleteEmptyServerDirectory: "刪除空資料夾",
+  serverDirectoryNotEmpty: "資料夾不是空的，因此無法刪除。",
+  serverDirectoryDeleted: (path: string) => `已刪除資料夾: ${path}`,
   serverFileRenameUnchanged: "檔案名稱未變更。",
   serverFileChanged: "檔案已變更。請重新載入清單後再試。",
   serverFileChangedConfirm: "檔案已變更。請確認最新清單後再試。",

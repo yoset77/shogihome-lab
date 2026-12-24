@@ -60,7 +60,20 @@
           @select="onSelectEntry"
         >
           <template #entry-actions="{ entry }">
-            <template v-if="!entry.isDirectory">
+            <template v-if="entry.isDirectory">
+              <button
+                v-if="entry.path"
+                class="thin entry-action"
+                type="button"
+                :disabled="manager.processing"
+                :aria-label="t.deleteEmptyServerDirectory"
+                :title="t.deleteEmptyServerDirectory"
+                @click.stop="confirmDeleteDirectory(entry.path)"
+              >
+                <Icon :icon="IconType.TRASH" />
+              </button>
+            </template>
+            <template v-else>
               <button
                 class="thin entry-action"
                 type="button"
@@ -224,6 +237,15 @@ function confirmDelete(path: string): void {
   useConfirmationStore().show({
     message: t.deleteServerFileConfirm(`server://${normalizePath(target.path)}`),
     onOk: () => void manager.deleteFile(target),
+  });
+}
+
+function confirmDeleteDirectory(path: string): void {
+  const target = manager.directories.find((entry) => entry.path === path);
+  if (!target || manager.processing) return;
+  useConfirmationStore().show({
+    message: t.deleteServerDirectoryConfirm(`server://${normalizePath(target.path)}`),
+    onOk: () => void manager.deleteDirectory(target),
   });
 }
 

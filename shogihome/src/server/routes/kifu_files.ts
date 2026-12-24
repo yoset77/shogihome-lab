@@ -2,7 +2,12 @@ import { Hono } from "hono";
 import { KIFU_DIR } from "@/server/config";
 import { sendError } from "@/server/errors";
 import { renameHistoryFile, removeHistoryFile } from "@/server/file/history";
-import { deleteManagedFile, listManagedFiles, renameManagedFile } from "@/server/file/manage";
+import {
+  deleteManagedDirectory,
+  deleteManagedFile,
+  listManagedFiles,
+  renameManagedFile,
+} from "@/server/file/manage";
 import { createBodyLimit, DEFAULT_JSON_BODY_LIMIT, type AppEnv } from "@/server/hono";
 import { readJsonBody } from "@/server/routes/body";
 import { getString } from "@/server/routes/query";
@@ -55,4 +60,12 @@ export const kifuFileRoutes = new Hono<AppEnv>()
       await updateHistory(() => removeHistoryFile(relPath));
     }
     return c.json(result);
+  })
+  .delete("/directories", async (c) => {
+    if (!KIFU_DIR) return sendError(c, 404, "KIFU_DIR is not configured");
+    const relPath = getString(c.req.query("path"));
+    if (!relPath) {
+      return sendError(c, 400, "path is required");
+    }
+    return c.json(await deleteManagedDirectory(KIFU_DIR, relPath));
   });

@@ -103,7 +103,7 @@ Renderer storeが保存名・保存先を固定したbatchと競合再送を、U
 
 Uploadはraw bodyをtemporary fileへstreamingし、完成したfileだけをatomicに公開します。容量と同時処理数はServer側で制限します。新しい保存名の指定は既存fileのrenameではなく、directory作成も明示的な独立操作です。Kifu indexはfilesystem eventから更新し、upload routeからDBを直接更新しません。
 
-既存fileの削除・リネームは独立したServer File Management APIで扱い、Uploadと同じ管理画面から操作します。一覧取得・変更前後の再検証・Book session保護を共有します。操作失敗で一覧や入力を楽観的に破棄せず、成功後の一覧再取得とindexのwatcher反映を分けて扱います。判断理由は [Server File Management](../features/server-file-management.md) を参照してください。
+既存fileの削除・リネームと空folderの削除は独立したServer File Management APIで扱い、Uploadと同じ管理画面から操作します。一覧取得・変更前後の再検証・Book session保護を共有します。操作失敗で一覧や入力を楽観的に破棄せず、成功後の一覧再取得とindexのwatcher反映を分けて扱います。判断理由は [Server File Management](../features/server-file-management.md) を参照してください。
 
 追加・上書き・batch失敗の判断理由は [Server File Upload](../features/server-file-upload.md)、名前や容量の具体的な制約は共有validator・各route・[`config.ts`](../../shogihome/src/server/config.ts) を参照してください。
 
