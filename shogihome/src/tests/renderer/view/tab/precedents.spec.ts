@@ -111,7 +111,7 @@ describe("Precedents", () => {
     expect(mocks.getServerKifuIndexStatus).not.toHaveBeenCalled();
   });
 
-  it("debounces moves, spaces requests by one second and discards stale responses", async () => {
+  it("searches 300 ms after the last move and discards stale responses", async () => {
     const pending = Promise.withResolvers<KifuPrecedents>();
     mocks.getServerKifuPrecedents.mockReturnValueOnce(pending.promise);
     const wrapper = mountTab();
@@ -122,7 +122,7 @@ describe("Precedents", () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(mocks.getServerKifuPrecedents).toHaveBeenCalledWith("position b");
     store.record.position.sfen = "position c";
-    await vi.advanceTimersByTimeAsync(999);
+    await vi.advanceTimersByTimeAsync(299);
     expect(mocks.getServerKifuPrecedents).toHaveBeenCalledOnce();
     await vi.advanceTimersByTimeAsync(1);
     expect(mocks.getServerKifuPrecedents).toHaveBeenLastCalledWith("position c");
@@ -130,6 +130,21 @@ describe("Precedents", () => {
     await flushPromises();
     expect(wrapper.findAll(".list-item")).toHaveLength(3);
     expect(wrapper.text()).not.toContain(t.showingFirstKifu(3));
+  });
+
+  it.each([
+    { retryAfterMs: 0, wait: 1_000 },
+    { retryAfterMs: undefined, wait: 10_000 },
+  ])("waits $wait ms after 429 (retryAfterMs=$retryAfterMs)", async ({ retryAfterMs, wait }) => {
+    mocks.getServerKifuPrecedents.mockRejectedValueOnce(
+      new ApiResponseError(429, "wait", retryAfterMs),
+    );
+    mountTab();
+    await vi.advanceTimersByTimeAsync(300);
+    await vi.advanceTimersByTimeAsync(wait - 1);
+    expect(mocks.getServerKifuPrecedents).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(mocks.getServerKifuPrecedents).toHaveBeenCalledTimes(2);
   });
 
   it("honors Retry-After across moves and retries only the latest position", async () => {
@@ -165,13 +180,13 @@ describe("Precedents", () => {
     expect(mocks.getServerKifuPrecedents).toHaveBeenLastCalledWith("position b");
   });
 
-  it("allows manual retry of a failed search", async () => {
+  it("allows immediate manual retry of a failed search", async () => {
     mocks.getServerKifuPrecedents.mockRejectedValueOnce(new Error("network"));
     const wrapper = mountTab();
     await vi.advanceTimersByTimeAsync(500);
     expect(wrapper.text()).toContain(t.precedentsSearchFailed);
     await wrapper.get("button").trigger("click");
-    await vi.advanceTimersByTimeAsync(1_000);
+    await vi.advanceTimersByTimeAsync(0);
     expect(wrapper.findAll(".list-item")).toHaveLength(3);
   });
 

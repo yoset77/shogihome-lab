@@ -41,7 +41,7 @@ import { parseJsonObject, readJsonBody } from "@/server/routes/body";
 import { readKifuSearchQuery, validateKifuSearchPagination } from "@/common/file/kifu_search";
 import { t } from "@/common/i18n";
 import { normalizeKifuSearchQuery } from "@/server/kifu_index/query";
-import { kifuSearchRateLimiter } from "@/server/security";
+import { kifuPrecedentsRateLimiter, kifuSearchRateLimiter } from "@/server/security";
 import {
   cancelSfenExportJob,
   getSfenExportJob,
@@ -373,7 +373,7 @@ export const kifuRoutes = new Hono<AppEnv>()
 
   .get(
     "/precedents",
-    kifuSearchRateLimiter,
+    kifuPrecedentsRateLimiter,
     validator("query", (value) => ({ sfen: value.sfen })),
     (c) => {
       if (!KIFU_DIR) return sendError(c, 404, "KIFU_DIR is not configured");

@@ -2,7 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { requestApp } from "./honoRequest";
 import { t } from "@/common/i18n";
 import { webAPI } from "@/renderer/ipc/web";
-import { KIFU_SEARCH_RATE_LIMIT } from "@/server/security";
+import {
+  KIFU_PRECEDENTS_RATE_LIMIT,
+  KIFU_SEARCH_RATE_LIMIT,
+  KIFU_SEARCH_RATE_WINDOW_MS,
+} from "@/server/security";
 
 const SERVER_PORT = vi.hoisted(() => {
   return 8300 + Math.floor(Math.random() * 100);
@@ -369,11 +373,11 @@ describe("Kifu search API", () => {
     },
   );
 
-  it("shares one rate budget across search, precedents, export, and batch preparation", async () => {
+  it("shares one rate budget across search, export, and batch preparation", async () => {
     sfenMock.getNormalizedSfen.mockReturnValue(
       "lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b -",
     );
-    const routes = ["/search", "/search/count", "/search/statistics", "/precedents?sfen=startpos"];
+    const routes = ["/search", "/search/count", "/search/statistics"];
     for (let index = 0; index < KIFU_SEARCH_RATE_LIMIT; index++) {
       expect(
         (await requestApp(app, "GET", `/api/kifu${routes[index % routes.length]}`, { host }))
@@ -392,7 +396,30 @@ describe("Kifu search API", () => {
       (await requestApp(app, "POST", "/api/analysis-jobs/batch/prepare", { host, json: {} }))
         .status,
     ).toBe(429);
+    expect(
+      (await requestApp(app, "GET", "/api/kifu/precedents?sfen=startpos", { host })).status,
+    ).toBe(200);
     expect((await requestApp(app, "GET", "/api/kifu/index/status", { host })).status).toBe(200);
+  });
+
+  it(`limits precedents independently to ${KIFU_PRECEDENTS_RATE_LIMIT} requests per client per ${KIFU_SEARCH_RATE_WINDOW_MS / 1000} seconds`, async () => {
+    sfenMock.getNormalizedSfen.mockReturnValue(
+      "lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b -",
+    );
+    const request = () => requestApp(app, "GET", "/api/kifu/precedents?sfen=startpos", { host });
+    for (let index = 0; index < KIFU_PRECEDENTS_RATE_LIMIT; index++) {
+      expect((await request()).status).toBe(200);
+    }
+    const rejected = await request();
+    expect(rejected.status).toBe(429);
+    expect(rejected.headers.get("RateLimit-Policy")).toBe(
+      `${KIFU_PRECEDENTS_RATE_LIMIT};w=${KIFU_SEARCH_RATE_WINDOW_MS / 1000}`,
+    );
+    expect(Number(rejected.headers.get("Retry-After"))).toBeGreaterThan(0);
+    expect(kifuIndexMock.getKifuPrecedents).toHaveBeenCalledTimes(KIFU_PRECEDENTS_RATE_LIMIT);
+    expect((await requestApp(app, "GET", "/api/kifu/search", { host })).status).toBe(200);
+    client.address = "other-client";
+    expect((await request()).status).toBe(200);
   });
 
   it("returns the uncapped search result count", async () => {

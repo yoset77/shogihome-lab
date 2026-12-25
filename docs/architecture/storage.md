@@ -48,7 +48,7 @@ Server data rootは [`src/node/proc/path.ts`](../../shogihome/src/node/proc/path
 - 局面keyにはimporterが生成したSFENから手数を除いた値を使い、壊れた棋譜由来の不正形式の値を含み得ます。索引作成時には局面ごとのSFEN再検証を行いません。検索・前例などの入力はAPI境界で正規化した後に既存のSFEN形式validatorを通すため、形式不正のkeyは検索に一致しません。この検証は形式のみを対象とし、駒の規定枚数、二歩、到達可能性など局面・指し手の合法性は保証しません。`positions.sfen` を直接解釈する利用側は有効なSFENだと仮定せず、既存のvalidatorを通します。
 - 局面関連の派生情報は戦型判定とは別の版で追跡します。読み込んだfileの更新時刻・サイズが索引と一致し、局面情報の版も最新なら、戦型や勝敗のbackfillでは局面関連を生成しません。Fileまたは局面情報の版が変わった場合は関連全体を再構築します。
 - 検索統計は検索・件数取得と同じSQL条件から全一致fileを集計します。一覧のpaginationは集計対象に影響せず、戦型・対局者・勝敗と、局面検索時の代表次手を同じ一致集合・同じDB snapshotから取得します。集計時点のindexを対象とし、過去の検索結果を固定保存する機能ではありません。
-- 検索条件の入力予算は [`common/file/kifu_search.ts`](../../shogihome/src/common/file/kifu_search.ts) で共有し、検索・件数・統計・export・一括解析に適用します。HTTPの検索系入口は [`security.ts`](../../shogihome/src/server/security.ts) のclient別rate枠を共有し、超過要求をqueueに積みません。
+- 検索条件の入力予算は [`common/file/kifu_search.ts`](../../shogihome/src/common/file/kifu_search.ts) で共有し、検索・件数・統計・export・一括解析に適用します。これらのHTTP入口は [`security.ts`](../../shogihome/src/server/security.ts) のclient別rate枠を共有し、前例検索には独立したclient別rate枠を適用します。いずれも超過要求をqueueに積みません。
 - 対局者統計はDB集計後に上位件数を制限して返し、省略分の先後別登場件数を別fieldで保持します。共有decoderは返却件数の上限と、上位・省略分を合わせた各側の件数および総登場件数を検証します。Rendererは上位と省略分を表示し、対局者表のpaginationは行いません。
 
 戦型自動判定の設計意図は [Strategy Inference Intent](../features/strategy-inference.md) を参照してください。
