@@ -128,6 +128,7 @@ export const ja: Texts = {
   startMateSearch: "詰み探索開始",
   stopMateSearch: "詰み探索終了",
   noMateFound: "詰みが見つかりませんでした。",
+  mateSearchTimedOut: "詰み探索が時間切れになりました。",
   timePerPosition: "思考時間",
   timeout: "時間切れ",
   foulWin: "反則勝ち",

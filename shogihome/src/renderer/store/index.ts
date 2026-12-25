@@ -336,6 +336,7 @@ class Store {
       .on("checkmate", this.onCheckmate.bind(refs))
       .on("notImplemented", this.onNotImplemented.bind(refs))
       .on("noMate", this.onNoMate.bind(refs))
+      .on("timeout", this.onMateTimeout.bind(refs))
       .on("error", this.onCheckmateError.bind(refs));
     setOnStartSearchHandler(this.endUSIIteration.bind(refs));
     setOnUpdateUSIInfoHandler(this.updateUSIInfo.bind(refs));
@@ -1862,6 +1863,12 @@ class Store {
       return;
     }
     useMessageStore().enqueue({ text: t.noMateFound });
+    this._appState = AppState.NORMAL;
+  }
+
+  private onMateTimeout(): void {
+    if (this.appState !== AppState.MATE_SEARCH) return;
+    useMessageStore().enqueue({ text: t.mateSearchTimedOut });
     this._appState = AppState.NORMAL;
   }
 

@@ -126,6 +126,7 @@ export type Texts = {
   startMateSearch: string;
   stopMateSearch: string;
   noMateFound: string;
+  mateSearchTimedOut: string;
   timePerPosition: string;
   timeout: string;
   foulWin: string;
