@@ -87,17 +87,20 @@ export const createRateLimiter = () =>
   });
 
 export const KIFU_SEARCH_RATE_WINDOW_MS = 10_000;
+// One search action sends a list/count pair; allow several such bursts.
 export const KIFU_SEARCH_RATE_LIMIT = 12;
+// Allow one tab to follow moves at the 300 ms debounce interval with room for retries.
+export const KIFU_PRECEDENTS_RATE_LIMIT = 40;
 
-export const createKifuSearchRateLimiter = () =>
+export const createKifuSearchRateLimiter = (limit = KIFU_SEARCH_RATE_LIMIT) =>
   rateLimiter({
     windowMs: KIFU_SEARCH_RATE_WINDOW_MS,
-    // One search action sends a list/count pair; allow several such bursts.
-    limit: KIFU_SEARCH_RATE_LIMIT,
+    limit,
     store: new MemoryStore(),
     keyGenerator: getClientKey,
     handler: (c) => sendError(c, 429, t.serverKifuSearchRateLimit),
   });
 
-// All query entry points consume the same per-client budget, not one per route.
+// Search, count, statistics, export and batch preparation share one per-client budget.
 export const kifuSearchRateLimiter = createKifuSearchRateLimiter();
+export const kifuPrecedentsRateLimiter = createKifuSearchRateLimiter(KIFU_PRECEDENTS_RATE_LIMIT);
