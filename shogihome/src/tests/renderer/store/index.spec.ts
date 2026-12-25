@@ -1533,6 +1533,24 @@ describe("store/index", () => {
     expect(mockMateSearchManager.prototype.start.mock.calls[0][0]).toBe(mateSearchSettings);
   });
 
+  it("leaves mate search on timeout and reports it separately from no mate", async () => {
+    mockAPI.saveMateSearchSettings.mockResolvedValue();
+    mockMateSearchManager.prototype.start.mockResolvedValue();
+    const store = createStore();
+    store.showMateSearchDialog();
+    store.startMateSearch(mateSearchSettings);
+    await vi.waitFor(() => expect(store.appState).toBe(AppState.MATE_SEARCH));
+    const timeout = mockMateSearchManager.prototype.on.mock.calls.find(
+      ([event]: [string, unknown]) => event === "timeout",
+    )?.[1] as () => void;
+    timeout();
+    expect(store.appState).toBe(AppState.NORMAL);
+    expect(useMessageStore().message.text).toBe(t.mateSearchTimedOut);
+    useMessageStore().dequeue();
+    timeout();
+    expect(useMessageStore().hasMessage).toBe(false);
+  });
+
   it("startMateSearch/withoutEngineShouldNotLeakBusyState", () => {
     const store = createStore();
     store.showMateSearchDialog();

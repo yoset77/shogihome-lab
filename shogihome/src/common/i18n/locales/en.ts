@@ -130,6 +130,7 @@ export const en: Texts = {
   startMateSearch: "Start Mate Search",
   stopMateSearch: "Stop Mate Search",
   noMateFound: "No mate.",
+  mateSearchTimedOut: "Mate search timed out.",
   timePerPosition: "Time per Position",
   timeout: "Timeout",
   foulWin: "Foul Win",
