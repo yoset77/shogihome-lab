@@ -449,25 +449,21 @@ describe("LanPlayer", () => {
     await player.close();
   });
 
-  it("should rotate the persistent session ID when the selected engine changes", () => {
-    new LanPlayer("research_main", "engine-a", "Engine A");
-    const firstSessionId = (LanEngine as unknown as Mock).mock.calls.at(-1)?.[0];
-
-    new LanPlayer("research_main", "engine-b", "Engine B");
-    const secondSessionId = (LanEngine as unknown as Mock).mock.calls.at(-1)?.[0];
-
-    expect(secondSessionId).not.toBe(firstSessionId);
-  });
-
-  it("should preserve the persistent session ID for the same normalized engine", () => {
-    new LanPlayer("research_main", "lan-engine:engine-a", "Engine A");
-    const firstSessionId = (LanEngine as unknown as Mock).mock.calls.at(-1)?.[0];
-
-    new LanPlayer("research_main", "engine-a", "Engine A");
-    const secondSessionId = (LanEngine as unknown as Mock).mock.calls.at(-1)?.[0];
-
-    expect(secondSessionId).toBe(firstSessionId);
-  });
+  it.each(["research_main", "research_sub_1", "mate_search"])(
+    "isolates %s launches even with the same engine and shared legacy storage",
+    (key) => {
+      const storageKey = `shogihome-lab-session-id-${key}`;
+      localStorage.setItem(storageKey, "legacy");
+      localStorage.setItem(`${storageKey}-engine-id`, "engine-a");
+      new LanPlayer(key, "lan-engine:engine-a", "Engine A");
+      new LanPlayer(key, "engine-a", "Engine A");
+      const ids = vi.mocked(LanEngine).mock.calls.map(([id]) => id);
+      expect(ids).toHaveLength(2);
+      expect(new Set(ids).size).toBe(2);
+      expect(ids).not.toContain("legacy");
+      expect(localStorage.getItem(storageKey)).toBe("legacy");
+    },
+  );
 
   it("should not complete launch from another engine's state", async () => {
     const player = new LanPlayer("engine-mismatch-test", "engine-b", "Engine B");

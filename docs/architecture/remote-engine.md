@@ -26,7 +26,7 @@ Remote engine は `sessionId` で識別される論理sessionに属します。M
 
 - [`lan_engine.ts`](../../shogihome/src/renderer/network/lan_engine.ts) はWebSocket transport、再接続、送受信frameのcodecを管理します。探索・停止・取消は現在のsocketのsnapshotと照合して再送し、置換済みsocketからの通知は採用しません。
 - [`lan_player.ts`](../../shogihome/src/renderer/players/lan_player.ts) はrelayをShogiHomeのplayer interfaceへ適合させ、探索の直列化、stop待ち、局面照合、結果通知を管理します。
-- Browserが保持する `sessionId` は再接続用の識別子であり、server resourceへの認証情報ではありません。
+- Browserは起動するエンジンごとに新しい `sessionId` を発行し、同じ実行の再接続に限ってメモリ内のIDを再利用します。別タブや再読み込み後の起動は独立します。画面上のモニター枠はこのIDと別に管理します。`sessionId` は認証情報ではありません。
 
 ### Middle Server
 
