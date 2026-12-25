@@ -25,18 +25,6 @@ function normalizeEngineId(engineId: string): string {
   return engineId.startsWith("lan-engine:") ? engineId.substring("lan-engine:".length) : engineId;
 }
 
-function getSessionId(localStorageKey: string, engineId: string): string {
-  const engineStorageKey = `${localStorageKey}-engine-id`;
-  let id = localStorage.getItem(localStorageKey);
-  const storedEngineId = localStorage.getItem(engineStorageKey);
-  if (!id || storedEngineId !== engineId) {
-    id = generateSessionId();
-    localStorage.setItem(localStorageKey, id);
-    localStorage.setItem(engineStorageKey, engineId);
-  }
-  return id;
-}
-
 const lanPlayers: { [sessionID: number]: LanPlayer } = {};
 
 export function isActiveLanPlayerSession(sessionID: number): boolean {
@@ -65,8 +53,6 @@ export class LanPlayer implements Player {
   private _multiPV: number = 1;
   private onErrorCallback?: (e: Error) => void;
   private lanEngine: LanEngine;
-  private readonly relaySessionStorageKey: string;
-  private readonly relaySessionId: string;
   private unsubscribeStatus?: () => void;
   private startRequested = false;
   private cancelLaunch?: (error: Error) => void;
@@ -173,9 +159,8 @@ export class LanPlayer implements Player {
       this._sessionID = 300000 + (randomBuffer[0] % 100000);
     }
 
-    this.relaySessionStorageKey = `shogihome-lab-session-id-${sessionKey}`;
-    this.relaySessionId = getSessionId(this.relaySessionStorageKey, this.engineId);
-    this.lanEngine = new LanEngine(this.relaySessionId);
+    // Only transport reconnects share this ID. Monitor slots may repeat across tabs.
+    this.lanEngine = new LanEngine(generateSessionId());
     this.unsubscribeStatus = this.lanEngine.subscribeStatus((status) => {
       if (status === "disconnected") {
         if (this.hasLaunched && this.transportConnected && !this.isClosing && !this.sessionLost) {
@@ -417,15 +402,7 @@ export class LanPlayer implements Player {
         if (this.sessionLost || !this.startRequested) {
           this.lanEngine.disconnect();
         } else {
-          const stopped = await this.lanEngine.terminateEngine(waitForStopped);
-          if (
-            waitForStopped &&
-            !stopped &&
-            localStorage.getItem(this.relaySessionStorageKey) === this.relaySessionId
-          ) {
-            // An unconfirmed stop may leave this session alive until its protection expires.
-            localStorage.removeItem(this.relaySessionStorageKey);
-          }
+          await this.lanEngine.terminateEngine(waitForStopped);
         }
       } finally {
         this.releasePlayerResources();

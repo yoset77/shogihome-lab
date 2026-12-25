@@ -13,7 +13,7 @@
 | Book sessions            | Book session manager              | 保存前の変更を含む揮発性の作業状態                                                    |
 | Analysis jobs            | Analysis job manager              | 固定入力・結果・進捗を持つ有期限の揮発性状態                                          |
 | Game sessions            | Game session manager              | 棋譜・時計・checkpoint を持つ有期限の揮発性状態                                       |
-| Browser `localStorage`   | Renderer                          | Originと端末に限定された設定、通常の棋譜復元、未確認要求台帳、公開 relay の接続識別子 |
+| Browser `localStorage`   | Renderer                          | Originと端末に限定された設定、通常の棋譜復元、未確認要求台帳                          |
 | Browser `sessionStorage` | Renderer                          | タブ固有のジョブへのアタッチ・復帰意図と棋譜内容の照合情報                            |
 | Process内cacheとjob map  | 各module                          | Process終了時に失われる揮発性状態                                                     |
 
