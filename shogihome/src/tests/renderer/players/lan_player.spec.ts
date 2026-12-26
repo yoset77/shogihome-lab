@@ -518,6 +518,46 @@ describe("LanPlayer", () => {
     await player.close();
   });
 
+  it("sends go btime/wtime/byoyomi when starting research with a time limit", async () => {
+    const player = new LanPlayer("research_analysis_test", "test-engine", "Test Engine");
+    const pos = new Position();
+
+    await launchPlayer(player);
+    await player.startResearch(pos, "position startpos", 5);
+
+    expect(LanEngine.prototype.sendSearch).toHaveBeenCalledWith({
+      type: "search",
+      instanceId: "test-instance",
+      searchId: 1,
+      position: "position startpos",
+      go: "go btime 0 wtime 0 byoyomi 5000",
+    });
+
+    const closePromise = player.close();
+    await vi.advanceTimersByTimeAsync(100);
+    await closePromise;
+  });
+
+  it("rounds fractional research limits to whole milliseconds", async () => {
+    const player = new LanPlayer("research_analysis_test", "test-engine", "Test Engine");
+    const pos = new Position();
+
+    await launchPlayer(player);
+    await player.startResearch(pos, "position startpos", 1.005);
+
+    expect(LanEngine.prototype.sendSearch).toHaveBeenCalledWith({
+      type: "search",
+      instanceId: "test-instance",
+      searchId: 1,
+      position: "position startpos",
+      go: "go btime 0 wtime 0 byoyomi 1005",
+    });
+
+    const closePromise = player.close();
+    await vi.advanceTimersByTimeAsync(100);
+    await closePromise;
+  });
+
   it("should use deterministic sessionID", () => {
     const playerMain = new LanPlayer("research_main", "test-engine", "Test Engine");
     expect(playerMain.sessionID).toBe(200000);

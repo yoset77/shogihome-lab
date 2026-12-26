@@ -131,14 +131,14 @@ export class LanEngine {
     if (this.listenersRegistered || typeof document === "undefined") return;
     this.listenersRegistered = true;
     document.addEventListener("visibilitychange", this.onVisibilityChange);
-    window.addEventListener("beforeunload", this.onBeforeUnload);
+    window.addEventListener("pagehide", this.onPageHide);
   }
 
   private removeListeners() {
     if (!this.listenersRegistered || typeof document === "undefined") return;
     this.listenersRegistered = false;
     document.removeEventListener("visibilitychange", this.onVisibilityChange);
-    window.removeEventListener("beforeunload", this.onBeforeUnload);
+    window.removeEventListener("pagehide", this.onPageHide);
   }
 
   private onVisibilityChange = () => {
@@ -169,7 +169,18 @@ export class LanEngine {
     }
   };
 
-  private onBeforeUnload = () => {
+  private onPageHide = () => {
+    // The page is going away, so this session will not be reused. Drop queued
+    // commands and best-effort stop a started engine on the current socket;
+    // never reconnect or wait for a reply during unload.
+    this.commandQueue = [];
+    if (this.startEngineDelivered && this.ws?.readyState === WebSocket.OPEN) {
+      try {
+        this.ws.send(encodeClientRelayMessage({ type: "stopEngine" }));
+      } catch (e) {
+        api.log(LogLevel.WARN, `Failed to send stop_engine before disconnect: ${String(e)}`);
+      }
+    }
     this.disconnect();
   };
 

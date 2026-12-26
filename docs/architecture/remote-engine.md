@@ -87,6 +87,7 @@ Browser切断ではなくownerの完了・取消・失敗がcleanupを決定し�
 - Stopが回復不能な状態になった場合、未知のengine状態を継続利用せずsessionをresetします。
 - 識別付き探索のstop期限はBrowser切断中も進行し、再送や再接続で延長しません。
 - 終了処理中の遅延outputでsessionを利用可能状態へ戻しません。
+- 通常検討の局面あたりの制限時間はBrowser側にもServer側にもタイマーを持たず、engineへの `go btime 0 wtime 0 byoyomi` で上限の目安として渡します。厳密な秒数の保証はしません。詰み探索の制限は従来どおり `go mate` でengineに渡します。
 
 内部状態は [`types.ts`](../../shogihome/src/server/engine/types.ts)、外部へ公開する状態は [`relay_protocol.ts`](../../shogihome/src/common/engine/relay_protocol.ts) が定義します。両者は同一のenumではありません。
 
@@ -101,6 +102,7 @@ Browser切断ではなくownerの完了・取消・失敗がcleanupを決定し�
 - Rendererは再接続後のserver state、engine ID、terminal resultを照合し、失われたsessionを継続中と誤認しません。
 - 保護期間が終了したsessionは削除され、同じIDで後から接続しても新しい未初期化sessionになります。
 - 明示的closeでは、可能な範囲でengine終了要求を送ってからBrowser transportを閉じます。
+- `pagehide` では未送信commandを破棄し、起動済みengineがある場合だけ現在のWebSocketから終了要求の送信を試みて切断します。再接続や応答待ちは行いません。終了要求が届かない場合は接続保護期限の終了でServer側が回収します。
 
 ## Protocol Ownership
 

@@ -84,20 +84,30 @@ describe("LAN research manager", () => {
     record.append(record.position.createMoveByUSI("7g7f")!);
     research.updatePosition(record);
     await vi.advanceTimersByTimeAsync(200);
-    expect(players[0].startResearch).toHaveBeenCalledExactlyOnceWith(record.position, record.usi);
+    expect(players[0].startResearch).toHaveBeenCalledExactlyOnceWith(
+      record.position,
+      record.usi,
+      undefined,
+    );
     await vi.advanceTimersByTimeAsync(5000);
     expect(players[0].stop).not.toHaveBeenCalled();
   });
 
-  it("stops each search at its configured deadline", async () => {
+  it("passes the configured time limit to the engine instead of holding a timer", async () => {
     const research = manager();
     await research.launch(settings({ enableMaxSeconds: true, maxSeconds: 5 }));
-    research.updatePosition(new Record());
+    const record = new Record();
+    research.updatePosition(record);
     await vi.advanceTimersByTimeAsync(200);
-    await vi.advanceTimersByTimeAsync(4999);
+    expect(players[0].startResearch).toHaveBeenCalledExactlyOnceWith(
+      record.position,
+      record.usi,
+      5,
+    );
+    // No client-side deadline: the engine returns bestmove by itself (go byoyomi).
+    // The request uses explicit btime/wtime 0 with byoyomi.
+    await vi.advanceTimersByTimeAsync(60000);
     expect(players[0].stop).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(1);
-    expect(players[0].stop).toHaveBeenCalledOnce();
   });
 
   it("runs secondary engines with separate session keys and info slots", async () => {
@@ -147,7 +157,11 @@ describe("LAN research manager", () => {
     expect(players[1].startResearch).toHaveBeenCalledOnce();
     research.unpause(players[1].sessionID);
     expect(research.isPaused(players[1].sessionID)).toBe(false);
-    expect(players[1].startResearch).toHaveBeenLastCalledWith(record.position, record.usi);
+    expect(players[1].startResearch).toHaveBeenLastCalledWith(
+      record.position,
+      record.usi,
+      undefined,
+    );
     research.pause();
     expect(players.every((player) => research.isPaused(player.sessionID))).toBe(true);
     research.unpause();
