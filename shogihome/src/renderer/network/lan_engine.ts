@@ -1,17 +1,16 @@
 import {
   decodeServerRelayMessage,
   encodeClientRelayMessage,
-  isValidUsiCommand,
   isValidMultiPV,
   type ClientRelayMessage,
   type LanEngineInfo,
+  type RelayControlCommand,
   type ServerRelayMessage,
   type SearchRequest,
   type CancelSearchRequest,
   type SearchSnapshot,
   type StopSearchRequest,
 } from "@/common/engine/relay_protocol";
-import type { GameResult } from "@/common/game/result";
 import { LogLevel } from "@/common/log";
 import api from "@/renderer/ipc/api";
 
@@ -607,12 +606,8 @@ export class LanEngine {
     return false;
   }
 
-  sendUsiCommand(command: string) {
-    if (!isValidUsiCommand(command)) {
-      api.log(LogLevel.WARN, "Invalid USI command blocked");
-      return;
-    }
-    this.sendRelayMessage({ type: "usi", command: command.trim() });
+  sendUsiCommand(command: RelayControlCommand) {
+    this.sendRelayMessage({ type: "usi", command });
   }
 
   private flushCommandQueue() {
@@ -726,16 +721,13 @@ export class LanEngine {
     this.sendUsiCommand("usinewgame");
   }
 
-  gameover(result: GameResult) {
-    this.sendUsiCommand(`gameover ${result}`);
-  }
-
   setMultiPV(value: number) {
     if (!isValidMultiPV(value)) {
       api.log(LogLevel.WARN, `Invalid MultiPV value blocked: ${value}`);
       return;
     }
-    this.sendUsiCommand(`setoption name MultiPV value ${value}`);
+    const command: RelayControlCommand = `setoption name MultiPV value ${value}`;
+    this.sendUsiCommand(command);
   }
 }
 

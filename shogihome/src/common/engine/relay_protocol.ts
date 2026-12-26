@@ -100,7 +100,21 @@ export type ClientRelayMessage =
   | { type: "getEngineList" }
   | { type: "startEngine"; engineId: string }
   | { type: "stopEngine" }
-  | { type: "usi"; command: string };
+  | { type: "usi"; command: RelayControlCommand };
+
+export type RelayControlCommand = "usinewgame" | `setoption name MultiPV value ${number}`;
+
+// Server-owned sessions dispatch already-resolved messages and may issue the
+// raw USI controls used internally.
+export type InternalUsiCommand = RelayControlCommand | `gameover ${"win" | "lose" | "draw"}`;
+
+export type InternalEngineMessage =
+  | SearchRequest
+  | CancelSearchRequest
+  | StopSearchRequest
+  | { type: "ping" }
+  | { type: "stopEngine" }
+  | { type: "usi"; command: InternalUsiCommand };
 
 export type DecodeResult<T> = { ok: true; value: T } | { ok: false; error: string };
 
@@ -533,6 +547,75 @@ export const isValidUsiCommand = (command: unknown): command is string => {
   }
 };
 
+function decodeSearchMessage(
+  value: unknown,
+): DecodeResult<SearchRequest | CancelSearchRequest | StopSearchRequest> {
+  if (!isRecord(value) || !isInstanceId(value.instanceId))
+    return { ok: false, error: "invalid search request" };
+  if (value.type === "cancelSearch" && isCounter(value.through)) {
+    return {
+      ok: true,
+      value: { type: "cancelSearch", instanceId: value.instanceId, through: value.through },
+    };
+  }
+  if (value.type === "stopSearch" && isCounter(value.searchId) && value.searchId > 0) {
+    return {
+      ok: true,
+      value: { type: "stopSearch", instanceId: value.instanceId, searchId: value.searchId },
+    };
+  }
+  if (
+    value.type === "search" &&
+    isCounter(value.searchId) &&
+    value.searchId > 0 &&
+    isValidUsiCommand(value.position) &&
+    value.position.startsWith("position ") &&
+    isValidUsiCommand(value.go) &&
+    (value.go === "go" || value.go.startsWith("go "))
+  ) {
+    return {
+      ok: true,
+      value: {
+        type: "search",
+        instanceId: value.instanceId,
+        searchId: value.searchId,
+        position: value.position,
+        go: value.go,
+      },
+    };
+  }
+  return { ok: false, error: "invalid search request" };
+}
+
+const MULTIPV_CONTROL_PATTERN = /^setoption name MultiPV value \d+$/;
+const GAMEOVER_CONTROL_PATTERN = /^gameover (win|lose|draw)$/;
+
+function isInternalUsiCommand(command: string): command is InternalUsiCommand {
+  return isRelayControl(command) || GAMEOVER_CONTROL_PATTERN.test(command);
+}
+
+export function decodeInternalEngineMessage(message: unknown): DecodeResult<InternalEngineMessage> {
+  if (!isRecord(message) || !Object.hasOwn(message, "type"))
+    return { ok: false, error: "invalid internal engine message" };
+  if (message.type === "ping" || message.type === "stopEngine")
+    return { ok: true, value: { type: message.type } };
+  if (message.type === "usi" && typeof message.command === "string") {
+    const command = message.command.trim();
+    if (isInternalUsiCommand(command)) {
+      return { ok: true, value: { type: "usi", command } };
+    }
+  }
+  return decodeSearchMessage(message);
+}
+
+// Raw USI controls are limited; searches use identified search messages.
+function isRelayControl(command: unknown): command is RelayControlCommand {
+  return (
+    isValidUsiCommand(command) &&
+    (command === "usinewgame" || MULTIPV_CONTROL_PATTERN.test(command))
+  );
+}
+
 export const decodeClientRelayMessage = (data: unknown): DecodeResult<ClientRelayMessage> => {
   if (typeof data !== "string" || /[\r\n]/.test(data)) {
     return { ok: false, error: "relay command must be one line of text" };
@@ -545,41 +628,7 @@ export const decodeClientRelayMessage = (data: unknown): DecodeResult<ClientRela
     } catch {
       return { ok: false, error: "invalid search request" };
     }
-    if (!isRecord(value) || !isInstanceId(value.instanceId))
-      return { ok: false, error: "invalid search request" };
-    if (value.type === "cancelSearch" && isCounter(value.through)) {
-      return {
-        ok: true,
-        value: { type: "cancelSearch", instanceId: value.instanceId, through: value.through },
-      };
-    }
-    if (value.type === "stopSearch" && isCounter(value.searchId) && value.searchId > 0) {
-      return {
-        ok: true,
-        value: { type: "stopSearch", instanceId: value.instanceId, searchId: value.searchId },
-      };
-    }
-    if (
-      value.type === "search" &&
-      isCounter(value.searchId) &&
-      value.searchId > 0 &&
-      isValidUsiCommand(value.position) &&
-      value.position.startsWith("position ") &&
-      isValidUsiCommand(value.go) &&
-      (value.go === "go" || value.go.startsWith("go "))
-    ) {
-      return {
-        ok: true,
-        value: {
-          type: "search",
-          instanceId: value.instanceId,
-          searchId: value.searchId,
-          position: value.position,
-          go: value.go,
-        },
-      };
-    }
-    return { ok: false, error: "invalid search request" };
+    return decodeSearchMessage(value);
   }
   if (command === "ping") return { ok: true, value: { type: "ping" } };
   if (command === "get_engine_list") return { ok: true, value: { type: "getEngineList" } };
@@ -590,7 +639,7 @@ export const decodeClientRelayMessage = (data: unknown): DecodeResult<ClientRela
       ? { ok: true, value: { type: "startEngine", engineId } }
       : { ok: false, error: "invalid engine id" };
   }
-  if (!isValidUsiCommand(command)) {
+  if (!isRelayControl(command)) {
     return { ok: false, error: "invalid relay command" };
   }
   return { ok: true, value: { type: "usi", command } };
@@ -623,11 +672,16 @@ export const encodeClientRelayMessage = (message: ClientRelayMessage): string =>
       return `start_engine ${message.engineId}`;
     case "stopEngine":
       return "stop_engine";
-    case "usi":
-      if (!Object.hasOwn(message, "command") || !isValidUsiCommand(message.command)) {
+    case "usi": {
+      if (!Object.hasOwn(message, "command") || typeof message.command !== "string") {
         throw new Error("invalid USI command");
       }
-      return message.command.trim();
+      const command = message.command.trim();
+      if (!isRelayControl(command)) {
+        throw new Error("invalid USI command");
+      }
+      return command;
+    }
     default:
       throw new Error("invalid client relay message");
   }

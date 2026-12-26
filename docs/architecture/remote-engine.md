@@ -112,7 +112,7 @@ Browser切断ではなくownerの完了・取消・失敗がcleanupを決定し�
 
 識別付き探索はsession実体IDと単調増加する探索IDで要求・結果を照合します。Browserのplayerはsnapshotを必須とし、準備完了と同じengineのsnapshotを確認して起動を完了します。再接続後の同期も有期限であり、snapshotを返さない旧Serverへraw探索でフォールバックしません。[同期・回復テスト](../../shogihome/src/tests/renderer/players/lan_player_resilience.spec.ts)を参照してください。
 
-`usinewgame`、`gameover`、MultiPVは探索識別とは別のUSI制御commandとして維持します。Server側のraw探索受付は互換経路に限り、Browserのplayerは使用せず、識別付き探索の保証と同一視しません。
+公開relayで受け付けるraw USI制御は現在のBrowser clientが使用する `usinewgame` とMultiPV指定に限ります。Server所有sessionの内部経路（`decodeInternalEngineMessage`）もraw USI制御を `usinewgame`、MultiPV指定、`gameover` に限定し、`position` と `go` は識別付き探索要求、`stop` は停止要求として扱います。対局の持ち時間付き探索や `gameover` は内部経路を使用します。
 
 - 同一要求の再送で再探索せず、古い要求や同じIDの異なる条件は実行しません。
 - 通常停止は結果を利用する操作、取消は指定ID以下の探索を無効化する操作です。取消受付と停止完了を区別し、terminal outputを消費してから完了を通知します。

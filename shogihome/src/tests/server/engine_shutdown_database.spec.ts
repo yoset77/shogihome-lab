@@ -8,6 +8,7 @@ import { EngineState, type EngineConfig, type EngineHandle } from "@/server/engi
 import { CONNECTION_PROTECTION_TIMEOUT } from "@/server/config";
 import { initDatabase, closeDatabase, getAnalysisResults } from "@/server/database/sqlite";
 import { getNormalizedSfen } from "@/server/usi/sfen";
+import { encodeClientRelayMessage } from "@/common/engine/relay_protocol";
 import { getTempPathForTesting } from "@/tests/helpers/temp";
 
 describe("engine shutdown with the analysis database", () => {
@@ -56,8 +57,16 @@ describe("engine shutdown with the analysis database", () => {
       const output = new PassThrough();
       internal.setupEngineHandlers(output);
       session.attach(ws as unknown as WebSocket);
-      ws.emit("message", "position startpos");
-      ws.emit("message", "go infinite");
+      ws.emit(
+        "message",
+        encodeClientRelayMessage({
+          type: "search",
+          instanceId: session.internalSnapshot.instanceId,
+          searchId: 1,
+          position: "position startpos",
+          go: "go infinite",
+        }),
+      );
       output.write("info depth 100 score cp 10 pv 7g7f\n");
       if (reason === "explicit") ws.emit("message", "stop_engine");
       ws.readyState = WebSocket.CLOSED;

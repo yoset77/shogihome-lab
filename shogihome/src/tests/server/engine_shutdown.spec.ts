@@ -25,7 +25,7 @@ function socket() {
   });
 }
 
-function setup(identified = false, config: Partial<EngineConfig> = {}) {
+function setup(config: Partial<EngineConfig> = {}) {
   const remove = vi.fn();
   const session = new EngineSession("shutdown", remove);
   const ws = socket();
@@ -48,27 +48,32 @@ function setup(identified = false, config: Partial<EngineConfig> = {}) {
   session.attach(ws as unknown as WebSocket);
   const search = (id = 1) => {
     const position = id === 1 ? "position startpos" : "position startpos moves 7g7f";
-    if (identified) {
-      ws.emit(
-        "message",
-        encodeClientRelayMessage({
-          type: "search",
-          instanceId: session.internalSnapshot.instanceId,
-          searchId: id,
-          position,
-          go: "go infinite",
-        }),
-      );
-    } else {
-      ws.emit("message", position);
-      ws.emit("message", "go infinite");
-    }
+    ws.emit(
+      "message",
+      encodeClientRelayMessage({
+        type: "search",
+        instanceId: session.internalSnapshot.instanceId,
+        searchId: id,
+        position,
+        go: "go infinite",
+      }),
+    );
+  };
+  const stop = (id = 1) => {
+    ws.emit(
+      "message",
+      encodeClientRelayMessage({
+        type: "stopSearch",
+        instanceId: session.internalSnapshot.instanceId,
+        searchId: id,
+      }),
+    );
   };
   const disconnect = () => {
     ws.readyState = WebSocket.CLOSED;
     ws.emit("close");
   };
-  return { session, ws, engine, internal, output, remove, search, disconnect };
+  return { session, ws, engine, internal, output, remove, search, stop, disconnect };
 }
 
 describe("engine shutdown persistence", () => {
@@ -83,91 +88,91 @@ describe("engine shutdown persistence", () => {
     vi.useRealTimers();
   });
 
-  describe.each([false, true])("identified search: %s", (identified) => {
-    it.each(["stop_engine", "quit", "protection timeout"])(
-      "saves final output before closing on %s, even without a browser",
-      (reason) => {
-        const { session, ws, engine, internal, output, remove, search, disconnect } =
-          setup(identified);
-        search();
-        output.write("info depth 100 nodes 123 score cp 10 pv 7g7f\n");
-        if (reason === "protection timeout") {
-          disconnect();
-          vi.advanceTimersByTime(CONNECTION_PROTECTION_TIMEOUT - 1);
-          expect(engine.write).not.toHaveBeenCalledWith("stop\n");
-          vi.advanceTimersByTime(1);
-        } else {
-          ws.emit("message", reason);
-          disconnect();
-        }
-        expect(session.internalSnapshot.state).toBe(EngineState.STOPPING_ENGINE);
-        expect(engine.write.mock.calls.map(([command]) => command)).toEqual([
-          "position startpos\n",
-          "go infinite\n",
-          "stop\n",
-        ]);
-        expect(engine.close).not.toHaveBeenCalled();
-        expect(engine.destroy).not.toHaveBeenCalled();
-        expect(saveAnalysisResults).not.toHaveBeenCalled();
-
-        output.write("info depth 101 score cp 20 pv 7g7f 3c3d\n");
-        output.write("bestmove 7g7f\n");
-        const sfen = getNormalizedSfen("position startpos")!;
-        expect(saveAnalysisResults).toHaveBeenCalledExactlyOnceWith(
-          sfen,
-          "test",
-          "Test",
-          new Map([[1, expect.objectContaining({ depth: 101, nodes: 123, scoreCP: 20 })]]),
-        );
-        expect(engine.close).toHaveBeenCalledOnce();
-        expect(vi.mocked(saveAnalysisResults).mock.invocationCallOrder[0]).toBeLessThan(
-          engine.close.mock.invocationCallOrder[0],
-        );
-        expect(session.internalSnapshot.state).toBe(EngineState.TERMINATING);
-        internal.onEngineClose();
-        expect(session.internalSnapshot.state).toBe(EngineState.STOPPED);
-        expect(remove).toHaveBeenCalledExactlyOnceWith("shutdown");
-        expect(vi.getTimerCount()).toBe(0);
-      },
-    );
-
-    it.each(["stop_engine", "protection timeout"])(
-      "continues %s shutdown immediately when persistence throws",
-      (reason) => {
-        const { session, ws, engine, internal, output, search, disconnect } = setup(identified);
-        const error = new Error("Unexpected persistence failure");
-        const log = vi.spyOn(console, "error").mockImplementation(() => {});
-        vi.mocked(saveAnalysisResults).mockImplementationOnce(() => {
-          throw error;
-        });
-        resourceRegistry.resetForTest(true, [{ id: "g", name: "G", budget: 4 }]);
-        internal.engineRun.resourceLease = resourceRegistry.acquire({ groupId: "g", cost: 4 });
-        search();
-        output.write("info depth 100 score cp 20 pv 7g7f\n");
-        if (reason === "stop_engine") ws.emit("message", "stop_engine");
+  it.each(["stop_engine", "protection timeout"])(
+    "saves final output before closing on %s, even without a browser",
+    (reason) => {
+      const { session, ws, engine, internal, output, remove, search, disconnect } = setup();
+      search();
+      output.write("info depth 100 nodes 123 score cp 10 pv 7g7f\n");
+      if (reason === "protection timeout") {
         disconnect();
-        if (reason === "protection timeout") vi.advanceTimersByTime(CONNECTION_PROTECTION_TIMEOUT);
+        vi.advanceTimersByTime(CONNECTION_PROTECTION_TIMEOUT - 1);
+        expect(engine.write).not.toHaveBeenCalledWith("stop\n");
+        vi.advanceTimersByTime(1);
+      } else {
+        ws.emit("message", reason);
+        disconnect();
+      }
+      expect(session.internalSnapshot.state).toBe(EngineState.STOPPING_ENGINE);
+      expect(engine.write.mock.calls.map(([command]) => command)).toEqual([
+        "position startpos\n",
+        "go infinite\n",
+        "stop\n",
+      ]);
+      expect(engine.close).not.toHaveBeenCalled();
+      expect(engine.destroy).not.toHaveBeenCalled();
+      expect(saveAnalysisResults).not.toHaveBeenCalled();
 
-        expect(() => output.write("bestmove 7g7f\n")).not.toThrow();
-        expect(saveAnalysisResults).toHaveBeenCalledOnce();
-        expect(log).toHaveBeenCalledExactlyOnceWith("Failed to persist analysis (shutdown)", error);
-        expect(internal.lastInfos.size).toBe(0);
-        expect(engine.close).toHaveBeenCalledOnce();
-        expect(session.internalSnapshot.state).toBe(EngineState.TERMINATING);
-        expect(resourceRegistry.groupSnapshot()[0].used).toBe(4);
+      output.write("info depth 101 score cp 20 pv 7g7f 3c3d\n");
+      output.write("bestmove 7g7f\n");
+      const sfen = getNormalizedSfen("position startpos")!;
+      expect(saveAnalysisResults).toHaveBeenCalledExactlyOnceWith(
+        sfen,
+        "test",
+        "Test",
+        new Map([[1, expect.objectContaining({ depth: 101, nodes: 123, scoreCP: 20 })]]),
+      );
+      expect(engine.close).toHaveBeenCalledOnce();
+      expect(vi.mocked(saveAnalysisResults).mock.invocationCallOrder[0]).toBeLessThan(
+        engine.close.mock.invocationCallOrder[0],
+      );
+      expect(session.internalSnapshot.state).toBe(EngineState.TERMINATING);
+      internal.onEngineClose();
+      expect(session.internalSnapshot.state).toBe(EngineState.STOPPED);
+      expect(remove).toHaveBeenCalledExactlyOnceWith("shutdown");
+      expect(vi.getTimerCount()).toBe(0);
+    },
+  );
 
-        internal.onEngineClose();
-        expect(session.internalSnapshot.state).toBe(EngineState.STOPPED);
-        expect(resourceRegistry.groupSnapshot()[0].used).toBe(0);
-        expect(vi.getTimerCount()).toBe(0);
-        vi.advanceTimersByTime(ENGINE_STOP_TIMEOUT_MS);
-        expect(engine.close).toHaveBeenCalledOnce();
-        expect(engine.destroy).not.toHaveBeenCalled();
-      },
-    );
+  it.each(["stop_engine", "protection timeout"])(
+    "continues %s shutdown immediately when persistence throws",
+    (reason) => {
+      const { session, ws, engine, internal, output, search, disconnect } = setup();
+      const error = new Error("Unexpected persistence failure");
+      const log = vi.spyOn(console, "error").mockImplementation(() => {});
+      vi.mocked(saveAnalysisResults).mockImplementationOnce(() => {
+        throw error;
+      });
+      resourceRegistry.resetForTest(true, [{ id: "g", name: "G", budget: 4 }]);
+      internal.engineRun.resourceLease = resourceRegistry.acquire({ groupId: "g", cost: 4 });
+      search();
+      output.write("info depth 100 score cp 20 pv 7g7f\n");
+      if (reason === "stop_engine") ws.emit("message", "stop_engine");
+      disconnect();
+      if (reason === "protection timeout") vi.advanceTimersByTime(CONNECTION_PROTECTION_TIMEOUT);
 
-    it.each([false, true])("finishes a search despite persistence errors (stop: %s)", (stop) => {
-      const { session, ws, engine, internal, output, search } = setup(identified);
+      expect(() => output.write("bestmove 7g7f\n")).not.toThrow();
+      expect(saveAnalysisResults).toHaveBeenCalledOnce();
+      expect(log).toHaveBeenCalledExactlyOnceWith("Failed to persist analysis (shutdown)", error);
+      expect(internal.lastInfos.size).toBe(0);
+      expect(engine.close).toHaveBeenCalledOnce();
+      expect(session.internalSnapshot.state).toBe(EngineState.TERMINATING);
+      expect(resourceRegistry.groupSnapshot()[0].used).toBe(4);
+
+      internal.onEngineClose();
+      expect(session.internalSnapshot.state).toBe(EngineState.STOPPED);
+      expect(resourceRegistry.groupSnapshot()[0].used).toBe(0);
+      expect(vi.getTimerCount()).toBe(0);
+      vi.advanceTimersByTime(ENGINE_STOP_TIMEOUT_MS);
+      expect(engine.close).toHaveBeenCalledOnce();
+      expect(engine.destroy).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([false, true])(
+    "finishes a search despite persistence errors (stop: %s)",
+    (stopSearch) => {
+      const { session, ws, engine, internal, output, search, stop } = setup();
       const error = new Error("Unexpected persistence failure");
       const log = vi.spyOn(console, "error").mockImplementation(() => {});
       vi.mocked(saveAnalysisResults).mockImplementationOnce(() => {
@@ -175,7 +180,7 @@ describe("engine shutdown persistence", () => {
       });
       search();
       output.write("info depth 100 score cp 20 pv 7g7f\n");
-      if (stop) ws.emit("message", "stop");
+      if (stopSearch) stop();
       ws.send.mockClear();
 
       expect(() => output.write("bestmove 7g7f\n")).not.toThrow();
@@ -184,13 +189,11 @@ describe("engine shutdown persistence", () => {
       expect(internal.lastInfos.size).toBe(0);
       expect(session.internalSnapshot.state).toBe(EngineState.READY);
       expect(session.internalSnapshot.active).toBeNull();
-      if (identified) {
-        expect(session.internalSnapshot.terminal).toMatchObject({
-          searchId: 1,
-          position: "position startpos",
-          output: "bestmove 7g7f",
-        });
-      }
+      expect(session.internalSnapshot.terminal).toMatchObject({
+        searchId: 1,
+        position: "position startpos",
+        output: "bestmove 7g7f",
+      });
       const messages = ws.send.mock.calls.map(([frame]) => decodeServerRelayMessage(frame));
       expect(messages).toContainEqual({
         ok: true,
@@ -203,50 +206,59 @@ describe("engine shutdown persistence", () => {
       expect(vi.getTimerCount()).toBe(0);
       vi.advanceTimersByTime(ENGINE_STOP_TIMEOUT_MS);
       expect(engine.close).not.toHaveBeenCalled();
-    });
+    },
+  );
 
-    it("inherits a pending stop deadline without resending stop or reviving on attach", () => {
-      const { session, ws, engine, output, remove, search, disconnect } = setup(identified);
-      search();
-      ws.emit("message", "stop");
-      vi.advanceTimersByTime(4000);
-      ws.emit("message", "stop_engine");
-      ws.emit("message", "stop_engine");
-      disconnect();
-      const replacement = socket();
-      session.attach(replacement as unknown as WebSocket);
-      expect(replacement.close).toHaveBeenCalledOnce();
-      vi.advanceTimersByTime(ENGINE_STOP_TIMEOUT_MS - 4001);
-      expect(engine.close).not.toHaveBeenCalled();
-      vi.advanceTimersByTime(1);
-      expect(engine.close).toHaveBeenCalledOnce();
-      expect(engine.write.mock.calls.filter(([command]) => command === "stop\n")).toHaveLength(1);
-      expect(remove).toHaveBeenCalledOnce();
-      output.write("info depth 100 score cp 20 pv 7g7f\nbestmove 7g7f\n");
-      expect(saveAnalysisResults).not.toHaveBeenCalled();
-      expect(session.internalSnapshot.state).toBe(EngineState.TERMINATING);
-    });
+  it("inherits a pending stop deadline without resending stop or reviving on attach", () => {
+    const { session, ws, engine, output, remove, search, disconnect, stop } = setup();
+    search();
+    stop();
+    vi.advanceTimersByTime(4000);
+    ws.emit("message", "stop_engine");
+    ws.emit("message", "stop_engine");
+    disconnect();
+    const replacement = socket();
+    session.attach(replacement as unknown as WebSocket);
+    expect(replacement.close).toHaveBeenCalledOnce();
+    vi.advanceTimersByTime(ENGINE_STOP_TIMEOUT_MS - 4001);
+    expect(engine.close).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(engine.close).toHaveBeenCalledOnce();
+    expect(engine.write.mock.calls.filter(([command]) => command === "stop\n")).toHaveLength(1);
+    expect(remove).toHaveBeenCalledOnce();
+    output.write("info depth 100 score cp 20 pv 7g7f\nbestmove 7g7f\n");
+    expect(saveAnalysisResults).not.toHaveBeenCalled();
+    expect(session.internalSnapshot.state).toBe(EngineState.TERMINATING);
+  });
 
-    it("discards queued searches and never publishes a ready state or terminal result", () => {
-      const { session, ws, engine, output, search } = setup(identified);
-      search();
-      search(2);
-      ws.emit("message", "stop_engine");
-      ws.send.mockClear();
-      ws.emit("message", "go infinite");
-      ws.emit("message", "start_engine test");
-      output.write("info depth 100 score cp 20 pv 7g7f\nbestmove 7g7f\n");
-      expect(engine.write.mock.calls.map(([command]) => command)).toEqual([
-        "position startpos\n",
-        "go infinite\n",
-        "stop\n",
-      ]);
-      expect(session.internalSnapshot.state).toBe(EngineState.TERMINATING);
-      expect(ws.send).not.toHaveBeenCalled();
-      output.write("bestmove 7g7f\n");
-      expect(saveAnalysisResults).toHaveBeenCalledOnce();
-      expect(engine.close).toHaveBeenCalledOnce();
-    });
+  it("discards queued searches and never publishes a ready state or terminal result", () => {
+    const { session, ws, engine, output, search } = setup();
+    search();
+    search(2);
+    ws.emit("message", "stop_engine");
+    ws.send.mockClear();
+    ws.emit(
+      "message",
+      encodeClientRelayMessage({
+        type: "search",
+        instanceId: session.internalSnapshot.instanceId,
+        searchId: 3,
+        position: "position startpos moves 7g7f",
+        go: "go infinite",
+      }),
+    );
+    ws.emit("message", "start_engine test");
+    output.write("info depth 100 score cp 20 pv 7g7f\nbestmove 7g7f\n");
+    expect(engine.write.mock.calls.map(([command]) => command)).toEqual([
+      "position startpos\n",
+      "go infinite\n",
+      "stop\n",
+    ]);
+    expect(session.internalSnapshot.state).toBe(EngineState.TERMINATING);
+    expect(ws.send).not.toHaveBeenCalled();
+    output.write("bestmove 7g7f\n");
+    expect(saveAnalysisResults).toHaveBeenCalledOnce();
+    expect(engine.close).toHaveBeenCalledOnce();
   });
 
   it.each([EngineState.READY, EngineState.WAITING_USIOK, EngineState.WAITING_READYOK])(
@@ -268,7 +280,7 @@ describe("engine shutdown persistence", () => {
     { config: {}, info: `info depth ${ANALYSIS_DB_MIN_DEPTH - 1} score cp 20 pv 7g7f\n` },
     { config: {}, info: "" },
   ])("preserves persistence exclusions: %j", ({ config, info }) => {
-    const { ws, engine, output, search } = setup(false, config);
+    const { ws, engine, output, search } = setup(config);
     search();
     output.write(info);
     ws.emit("message", "stop_engine");
@@ -278,7 +290,7 @@ describe("engine shutdown persistence", () => {
   });
 
   it("preserves DB group identity and MultiPV deduplication during shutdown", () => {
-    const { ws, output, search } = setup(false, {
+    const { ws, output, search } = setup({
       analysisDBGroupId: "group",
       analysisDBGroupName: "Group",
     });
@@ -294,7 +306,7 @@ describe("engine shutdown persistence", () => {
   });
 
   it("publishes bestmove before persistence and the ready state", () => {
-    const { ws, output, search } = setup(true);
+    const { ws, output, search } = setup();
     search();
     output.write("info depth 100 score cp 20 pv 7g7f\n");
     ws.send.mockClear();
@@ -322,8 +334,20 @@ describe("engine shutdown persistence", () => {
 
   it("consumes checkmate without saving normal analysis results", () => {
     const { session, ws, engine, output } = setup();
-    ws.emit("message", "position startpos");
-    ws.emit("message", "go mate infinite");
+    ws.emit(
+      "message",
+      encodeClientRelayMessage({
+        type: "search",
+        instanceId: session.internalSnapshot.instanceId,
+        searchId: 1,
+        position: "position startpos",
+        go: "go mate infinite",
+      }),
+    );
+    expect(engine.write.mock.calls.map(([command]) => command)).toEqual([
+      "position startpos\n",
+      "go mate infinite\n",
+    ]);
     ws.emit("message", "stop_engine");
     output.write("info depth 100 score cp 20 pv 7g7f\ncheckmate timeout\n");
     expect(engine.close).toHaveBeenCalledOnce();

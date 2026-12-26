@@ -2,6 +2,7 @@ import { PassThrough } from "node:stream";
 import { EngineSession } from "@/server/engine/session";
 import { EngineState } from "@/server/engine/types";
 import { InternalEngine } from "@/server/engine/internal";
+import { GameResult } from "@/common/game/result";
 
 vi.mock("@/server/database/sqlite", () => ({ saveAnalysisResults: vi.fn() }));
 
@@ -71,7 +72,7 @@ describe("server-owned engine sessions", () => {
       stream.write("usiok\nreadyok\n");
       await client.readyNewGame(signal);
       expect(engine.write.mock.calls.map(([line]) => line)).toEqual(["isready\n", "usinewgame\n"]);
-      client.gameover("win");
+      client.gameover(GameResult.WIN);
       const ready = client.readyNewGame(signal);
       const resolved = vi.fn();
       void ready.then(resolved, () => {});
@@ -413,5 +414,18 @@ describe("server-owned engine sessions", () => {
     await close;
     expect(closed).toHaveBeenCalledOnce();
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("caps queued commands while waiting for engine readiness", () => {
+    const { session, engine, internal } = setup();
+    internal.engineState = EngineState.WAITING_USIOK;
+    for (let i = 0; i < 150; i++) {
+      session.dispatchInternal({ type: "usi", command: "gameover win" });
+    }
+    const queue = (session as unknown as { commandQueue: string[] }).commandQueue;
+    expect(queue).toHaveLength(100);
+    expect(queue.every((command) => command === "gameover win")).toBe(true);
+    expect(engine.write).not.toHaveBeenCalled();
+    session.destroyInternal();
   });
 });

@@ -390,14 +390,19 @@ export class LanPlayer implements Player {
     });
   }
 
-  async gameover(result: GameResult): Promise<void> {
+  // LanPlayer is only used for research and mate search over the public relay.
+  // The relay rejects raw "gameover" commands; game-over notifications belong
+  // to server-owned game sessions. Keep this stub for Player interface
+  // compatibility, but warn if it is mistakenly used as a game player.
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  async gameover(_result: GameResult): Promise<void> {
     return this.lock.acquire("search", async () => {
       this.throwIfUnavailable();
       if (this.isThinking) {
         await this.stopAndWait();
         this.throwIfUnavailable();
       }
-      this.lanEngine.gameover(result);
+      api.log(LogLevel.WARN, "LanPlayer.gameover is ignored: public relay has no game session");
     });
   }
 

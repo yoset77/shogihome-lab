@@ -1,6 +1,7 @@
 import {
   decodeClientRelayMessage,
   decodeEngineDocument,
+  decodeInternalEngineMessage,
   decodeLanEngineInfo,
   decodeServerRelayMessage,
   encodeClientRelayMessage,
@@ -8,6 +9,7 @@ import {
   encodeSessionRelayMessage,
   isValidMultiPV,
   type ClientRelayMessage,
+  type InternalEngineMessage,
   type SessionRelayPayload,
 } from "@/common/engine/relay_protocol";
 
@@ -168,18 +170,10 @@ describe("engine relay protocol", () => {
       ["start_engine engine-1", { type: "startEngine", engineId: "engine-1" }],
       ["stop_engine", { type: "stopEngine" }],
       ["usinewgame", { type: "usi", command: "usinewgame" }],
-      ["position startpos moves 7g7f", { type: "usi", command: "position startpos moves 7g7f" }],
-      [
-        "go btime 1000 wtime 1000 byoyomi 500",
-        { type: "usi", command: "go btime 1000 wtime 1000 byoyomi 500" },
-      ],
-      ["go mate infinite", { type: "usi", command: "go mate infinite" }],
       [
         "setoption name MultiPV value 3",
         { type: "usi", command: "setoption name MultiPV value 3" },
       ],
-      ["gameover draw", { type: "usi", command: "gameover draw" }],
-      ["stop", { type: "usi", command: "stop" }],
     ])("decodes and re-encodes %s", (wireMessage, expected) => {
       const result = decodeClientRelayMessage(`  ${wireMessage}  `);
       expect(result).toEqual({ ok: true, value: expected });
@@ -217,8 +211,87 @@ describe("engine relay protocol", () => {
       "go nodes 1000",
       "gameover invalid",
       "position invalid",
+      // Raw USI beyond usinewgame/MultiPV is reserved for internal sessions.
+      "position startpos moves 7g7f",
+      "go btime 1000 wtime 1000 byoyomi 500",
+      "go mate infinite",
+      "go infinite",
+      "gameover draw",
+      "stop",
+      "quit",
+      "isready",
+      "usi",
+      "ponderhit",
     ])("rejects invalid command %j", (command) => {
       expect(decodeClientRelayMessage(command)).toMatchObject({ ok: false });
+    });
+
+    it("rejects raw USI beyond relay controls when encoding", () => {
+      expect(() =>
+        encodeClientRelayMessage({
+          type: "usi",
+          command: "gameover draw",
+        } as unknown as ClientRelayMessage),
+      ).toThrow("invalid USI command");
+      expect(() =>
+        encodeClientRelayMessage({
+          type: "usi",
+          command: "position startpos",
+        } as unknown as ClientRelayMessage),
+      ).toThrow("invalid USI command");
+    });
+
+    it("trims relay control commands when encoding", () => {
+      expect(
+        encodeClientRelayMessage({
+          type: "usi",
+          command: "  usinewgame  ",
+        } as unknown as ClientRelayMessage),
+      ).toBe("usinewgame");
+    });
+
+    it.each<[string, InternalEngineMessage]>([
+      ["usinewgame", { type: "usi", command: "usinewgame" }],
+      [
+        "setoption name MultiPV value 3",
+        { type: "usi", command: "setoption name MultiPV value 3" },
+      ],
+      ["gameover draw", { type: "usi", command: "gameover draw" }],
+    ])("accepts internal raw USI controls: %s", (_command, expected) => {
+      expect(decodeInternalEngineMessage(expected)).toEqual({ ok: true, value: expected });
+    });
+
+    it.each([
+      "position startpos moves 7g7f",
+      "go btime 1000 wtime 1000 byoyomi 500",
+      "stop",
+      "quit",
+      "usi",
+      "isready",
+      "ponderhit",
+    ])("rejects raw USI outside internal controls: %j", (command) => {
+      expect(decodeInternalEngineMessage({ type: "usi", command })).toMatchObject({ ok: false });
+    });
+
+    it("accepts identified searches for internal sessions", () => {
+      const search: InternalEngineMessage = {
+        type: "search",
+        instanceId: "instance-1",
+        searchId: 1,
+        position: "position startpos",
+        go: "go btime 1000 wtime 1000 byoyomi 0",
+      };
+      expect(decodeInternalEngineMessage(search)).toEqual({ ok: true, value: search });
+      expect(decodeInternalEngineMessage({ type: "ping" })).toEqual({
+        ok: true,
+        value: { type: "ping" },
+      });
+      expect(
+        decodeInternalEngineMessage({ type: "usi", command: "gameover invalid" }),
+      ).toMatchObject({ ok: false });
+      expect(
+        decodeInternalEngineMessage({ type: "startEngine", engineId: "engine-1" }),
+      ).toMatchObject({ ok: false });
     });
   });
 

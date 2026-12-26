@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { SessionRelayPayload } from "@/common/engine/relay_protocol";
+import type { GameResult } from "@/common/game/result";
 import { EngineSession } from "./session";
 import { EngineState, type EngineConfig } from "./types";
 import { engineRequirements, resourceRegistry, type ResourceLease } from "./resources";
@@ -36,7 +37,7 @@ export interface GameEngine extends ResearchEngine {
     signal: AbortSignal,
   ): Promise<ResearchSearch>;
   cancelAll(): Promise<void>;
-  gameover(result: string): void;
+  gameover(result: GameResult): void;
 }
 
 export class InternalEngine implements ResearchEngine {
@@ -225,7 +226,7 @@ export class InternalEngine implements ResearchEngine {
     return this.closing;
   }
 
-  gameover(result: string): void {
+  gameover(result: GameResult): void {
     this.session.dispatchInternal({ type: "usi", command: `gameover ${result}` });
   }
 
