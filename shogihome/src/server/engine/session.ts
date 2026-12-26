@@ -8,10 +8,13 @@ import { isUSITerminalOutput, type USIInfoCommand } from "@/common/game/usi";
 import { parseAnalysisInfo } from "@/common/analysis/types";
 import {
   decodeClientRelayMessage,
-  encodeClientRelayMessage,
+  decodeInternalEngineMessage,
   encodeSessionRelayMessage,
+  isRelayEngineId,
   isValidUsiCommand,
   type ClientRelayMessage,
+  type InternalEngineMessage,
+  type InternalUsiCommand,
   type RelayState,
   type SessionRelayPayload,
   type SearchRequest,
@@ -57,8 +60,8 @@ export class EngineSession {
   private engineState = EngineState.UNINITIALIZED;
   // The startup readyok can be used by the first game only.
   private readyForNewGame = false;
-  private commandQueue: string[] = [];
-  private postStopCommandQueue: string[] = [];
+  private commandQueue: InternalUsiCommand[] = [];
+  private postStopCommandQueue: InternalUsiCommand[] = [];
   private stopTimeout: NodeJS.Timeout | null = null;
   private readyTimeout: NodeJS.Timeout | null = null;
   private currentEngineSfen: string | null = null;
@@ -98,19 +101,16 @@ export class EngineSession {
     return () => this.internalListeners.delete(listener);
   }
 
-  dispatchInternal(message: ClientRelayMessage): void {
+  dispatchInternal(message: InternalEngineMessage): void {
     if (this.owner !== "internal") throw new Error("Session is owned by relay");
-    const decoded = decodeClientRelayMessage(encodeClientRelayMessage(message));
+    const decoded = decodeInternalEngineMessage(message);
     if (!decoded.ok) throw new Error(decoded.error);
     this.handleMessage(decoded.value);
   }
 
   startInternalEngine(config: EngineConfig): void {
     if (this.owner !== "internal") throw new Error("Session is owned by relay");
-    const decoded = decodeClientRelayMessage(
-      encodeClientRelayMessage({ type: "startEngine", engineId: config.id }),
-    );
-    if (!decoded.ok) throw new Error(decoded.error);
+    if (!isRelayEngineId(config.id)) throw new Error("invalid engine id");
     const run = this.engineRun;
     void this.startEngine(config.id, structuredClone(config)).catch((error) =>
       this.handleEngineTaskError(run, error),
@@ -220,7 +220,7 @@ export class EngineSession {
     private readonly owner: "relay" | "internal" = "relay",
   ) {}
 
-  private pushToQueue(queue: string[], command: string) {
+  private pushToQueue(queue: InternalUsiCommand[], command: InternalUsiCommand) {
     if (this.terminationRequested || this.engineState === EngineState.TERMINATING) {
       return;
     }
@@ -249,9 +249,6 @@ export class EngineSession {
     }
 
     this.ws = ws;
-    if (this.engineState === EngineState.STOPPING_SEARCH && !this.activeSearch) {
-      this.startStopTimeout();
-    }
 
     const acceptMessage = createRelayMessageLimiter(ws);
     ws.on("message", (message, isBinary) => {
@@ -330,8 +327,12 @@ export class EngineSession {
 
     console.log(`WebSocket disconnected for session ${this.sessionId}`);
     this.ws = null;
-    if (!this.activeSearch && this.engineState !== EngineState.STOPPING_ENGINE)
+    if (
+      this.engineState !== EngineState.STOPPING_SEARCH &&
+      this.engineState !== EngineState.STOPPING_ENGINE
+    ) {
       this.clearStopTimeout();
+    }
 
     if (
       this.terminationRequested ||
@@ -372,7 +373,7 @@ export class EngineSession {
       this.stopTimeout = null;
       if (
         this.engineState !== EngineState.STOPPING_ENGINE &&
-        (this.engineState !== EngineState.STOPPING_SEARCH || (!this.ws && !this.activeSearch))
+        this.engineState !== EngineState.STOPPING_SEARCH
       ) {
         return;
       }
@@ -597,7 +598,7 @@ export class EngineSession {
     this.writeToEngine(command);
   }
 
-  private executeUsiCommand(command: string) {
+  private executeUsiCommand(command: InternalUsiCommand) {
     // Readiness and stop gating happen before executing a decoded command.
     if (!this.engineRun.handle) return;
     if (command === "usinewgame" && !this.readyForNewGame) {
@@ -605,16 +606,8 @@ export class EngineSession {
       this.beginReadyCheck("newGame");
       return;
     }
-    if (command.startsWith("go")) {
-      this.beginSearch(command);
-      return;
-    }
     if (command === "usinewgame" || command.startsWith("gameover")) {
       this.readyForNewGame = false;
-    }
-    if (command.startsWith("position ")) {
-      this.setEnginePosition(command);
-      return;
     }
     this.writeToEngine(command);
   }
@@ -952,11 +945,11 @@ export class EngineSession {
     }
   }
 
-  private handleMessage(message: ClientRelayMessage) {
+  private handleMessage(message: ClientRelayMessage | InternalEngineMessage) {
     if (this.terminationRequested || this.engineState === EngineState.TERMINATING) {
       return;
     }
-    console.log(`Received command (${this.sessionId}): ${encodeClientRelayMessage(message)}`);
+    console.log(`Received command (${this.sessionId}): ${message.type}`);
 
     switch (message.type) {
       case "search":
@@ -1005,35 +998,14 @@ export class EngineSession {
         this.terminate();
         return;
       case "usi":
+        // Both the public relay and internal decoders restrict raw USI to controls.
         this.handleRawUsiCommand(message.command);
         return;
     }
   }
 
-  private handleRawUsiCommand(command: string) {
-    if (command === "stop") {
-      if (this.queuedSearch) this.queuedSearch.stopRequested = true;
-      if (this.commandQueue.some((queued) => queued.startsWith("go")))
-        this.pushToQueue(this.commandQueue, command);
-      if (this.postStopCommandQueue.some((queued) => queued.startsWith("go")))
-        this.pushToQueue(this.postStopCommandQueue, command);
-      this.requestSearchStop();
-      return;
-    }
-
-    if (command === "quit") {
-      this.terminate();
-      return;
-    }
-
-    if (
-      this.engineState === EngineState.THINKING &&
-      (command.startsWith("position") ||
-        command.startsWith("go") ||
-        command.startsWith("setoption") ||
-        command.startsWith("gameover") ||
-        command === "usinewgame")
-    ) {
+  private handleRawUsiCommand(command: InternalUsiCommand) {
+    if (this.engineState === EngineState.THINKING) {
       console.warn(`Implicitly stopping engine for session ${this.sessionId}`);
       this.requestSearchStop();
     }
@@ -1043,9 +1015,7 @@ export class EngineSession {
       return;
     }
 
-    if (command === "usi" || command === "isready") return;
-
-    if (this.engineState === EngineState.READY || this.engineState === EngineState.THINKING) {
+    if (this.engineState === EngineState.READY) {
       this.executeUsiCommand(command);
     } else if (
       this.engineState === EngineState.STARTING ||
@@ -1054,13 +1024,7 @@ export class EngineSession {
     ) {
       this.pushToQueue(this.commandQueue, command);
     } else {
-      const reason =
-        command.startsWith("setoption ") ||
-        command === "usinewgame" ||
-        command.startsWith("gameover")
-          ? "not ready"
-          : "not started";
-      this.sendError(`engine ${reason}. Cannot process command: ${command}`);
+      this.sendError(`engine not ready. Cannot process command: ${command}`);
     }
   }
 }

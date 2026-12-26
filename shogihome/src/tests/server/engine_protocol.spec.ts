@@ -1,8 +1,13 @@
-import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeAll, afterAll, beforeEach, afterEach } from "vitest";
 import WebSocket from "ws";
 import net from "net";
 import { spawnTestServer } from "./helpers/process";
-import type { LanEngineInfo } from "@/common/engine/relay_protocol";
+import {
+  decodeServerRelayMessage,
+  encodeClientRelayMessage,
+  type LanEngineInfo,
+  type ServerRelayMessage,
+} from "@/common/engine/relay_protocol";
 
 const SERVER_PORT = 8100 + Math.floor(Math.random() * 1000);
 const WRAPPER_PORT = 9990 + Math.floor(Math.random() * 1000);
@@ -108,41 +113,73 @@ describe("Server USI Protocol & Implicit Stop", () => {
     });
   }
 
-  it("should perform implicit stop when receiving 'position' while thinking", async () => {
-    const sessionId = "test-implicit-stop";
+  async function waitForInstanceId(ws: WebSocket): Promise<string> {
+    return new Promise((resolve) => {
+      const listener = (data: WebSocket.RawData) => {
+        const msg = JSON.parse(data.toString());
+        if (msg.type === "searchSnapshot") {
+          ws!.off("message", listener);
+          resolve(msg.instanceId as string);
+        }
+      };
+      ws!.on("message", listener);
+    });
+  }
+
+  function sendIdentifiedSearch(
+    ws: WebSocket,
+    instanceId: string,
+    searchId: number,
+    position: string,
+    go: string,
+  ): void {
+    ws.send(encodeClientRelayMessage({ type: "search", instanceId, searchId, position, go }));
+  }
+
+  it("rejects raw USI commands over the public relay", async () => {
+    const sessionId = "test-raw-rejection";
     ws = new WebSocket(`${SERVER_URL}/?sessionId=${sessionId}`, {
       origin: `http://localhost:${SERVER_PORT}`,
     });
     await new Promise<void>((resolve) => ws!.on("open", resolve));
 
-    let stopReceived = false;
-    const testFinished = new Promise<void>((resolve) => {
-      onEngineConnection((socket) => {
-        socket.on("data", (data) => {
-          const cmds = data.toString().split("\n");
-          for (const cmd of cmds) {
-            const c = cmd.trim();
-            if (c === "run test-engine") setTimeout(() => socket.write("usiok\n"), 10);
-            if (c === "isready") setTimeout(() => socket.write("readyok\n"), 10);
-            if (c === "stop") {
-              stopReceived = true;
-              setTimeout(() => {
-                socket.write("bestmove 7g7f\n");
-                resolve();
-              }, 10);
-            }
-          }
-        });
+    const receivedCommands: string[] = [];
+    onEngineConnection((socket) => {
+      socket.on("data", (data) => {
+        const cmds = data.toString().split("\n");
+        for (const cmd of cmds) {
+          const c = cmd.trim();
+          if (!c) continue;
+          receivedCommands.push(c);
+          if (c === "run test-engine") setTimeout(() => socket.write("usiok\n"), 10);
+          if (c === "isready") setTimeout(() => socket.write("readyok\n"), 10);
+          if (c === "stop") socket.write("bestmove 7g7f\n");
+        }
       });
     });
 
+    const instanceIdPromise = waitForInstanceId(ws);
     ws.send("start_engine test-engine");
     await waitForEngineReady(ws);
-    ws.send("position startpos");
-    ws.send("go infinite");
+    const instanceId = await instanceIdPromise;
+    sendIdentifiedSearch(ws, instanceId, 1, "position startpos", "go infinite");
+    await vi.waitFor(() => expect(receivedCommands).toContain("go infinite"));
+
+    // None of these raw commands may reach the engine over the public relay.
+    ws.send("gameover win");
+    ws.send("quit");
+    ws.send("stop");
     ws.send("position startpos moves 7g7f");
-    await testFinished;
-    expect(stopReceived).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+
+    expect(receivedCommands).not.toContain("gameover win");
+    expect(receivedCommands).not.toContain("quit");
+    expect(receivedCommands).not.toContain("stop");
+    expect(receivedCommands.filter((c) => c.startsWith("position "))).toHaveLength(1);
+
+    ws.send(encodeClientRelayMessage({ type: "stopSearch", instanceId, searchId: 1 }));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(receivedCommands).toContain("stop");
     ws.send("stop_engine");
   }, 30000);
 
@@ -205,20 +242,43 @@ describe("Server USI Protocol & Implicit Stop", () => {
       });
     });
 
+    const instanceIdPromise = waitForInstanceId(ws);
     ws.send("start_engine test-engine");
     await waitForEngineReady(ws);
-    ws.send("position startpos");
-    ws.send("go btime 1000");
+    const instanceId = await instanceIdPromise;
 
-    await new Promise<void>((resolve) => {
-      const listener = (data: WebSocket.RawData) => {
-        const msg = JSON.parse(data.toString());
-        if (msg.info && msg.info.startsWith("bestmove")) {
+    const bestmovePromise = new Promise<Extract<ServerRelayMessage, { type: "engineOutput" }>>(
+      (resolve) => {
+        const listener = (data: WebSocket.RawData) => {
+          const decoded = decodeServerRelayMessage(data.toString());
+          if (
+            !decoded.ok ||
+            decoded.value.type !== "engineOutput" ||
+            !decoded.value.output.startsWith("bestmove")
+          ) {
+            return;
+          }
           ws!.off("message", listener);
-          resolve();
-        }
-      };
-      ws!.on("message", listener);
+          resolve(decoded.value);
+        };
+        ws!.on("message", listener);
+      },
+    );
+    sendIdentifiedSearch(
+      ws,
+      instanceId,
+      1,
+      "position startpos",
+      "go btime 1000 wtime 1000 byoyomi 500",
+    );
+
+    const bestmove = await bestmovePromise;
+    expect(bestmove).toMatchObject({
+      type: "engineOutput",
+      instanceId,
+      searchId: 1,
+      positionCommand: "position startpos",
+      output: "bestmove 7g7f",
     });
 
     await testFinished;
@@ -293,169 +353,17 @@ describe("Server USI Protocol & Implicit Stop", () => {
       });
     });
 
+    const instanceIdPromise = waitForInstanceId(ws);
     ws.send("start_engine test-engine");
     await waitForEngineReady(ws);
-    ws.send("position startpos");
-    ws.send("go infinite");
+    const instanceId = await instanceIdPromise;
+    sendIdentifiedSearch(ws, instanceId, 1, "position startpos", "go infinite");
 
     await Promise.all([wrapperFinished, stoppedAfterTerminate]);
 
     expect(stopReceived).toBe(true);
     expect(receivedStates).not.toContain("ready");
     expect(receivedStates).toContain("stopped");
-  });
-
-  it("should replay multiple important commands correctly after bestmove", async () => {
-    const sessionId = "test-replay-complex";
-    ws = new WebSocket(`${SERVER_URL}/?sessionId=${sessionId}`, {
-      origin: `http://localhost:${SERVER_PORT}`,
-    });
-    await new Promise<void>((resolve) => ws!.on("open", resolve));
-
-    const receivedAfterStop: string[] = [];
-    let bestmoveSent = false;
-    const testFinished = new Promise<void>((resolve) => {
-      onEngineConnection((socket) => {
-        socket.on("data", (data) => {
-          const cmds = data.toString().split("\n");
-          for (const c of cmds) {
-            const cmd = c.trim();
-            if (!cmd) continue;
-            if (cmd === "run test-engine") setTimeout(() => socket.write("usiok\n"), 10);
-            if (cmd === "isready") setTimeout(() => socket.write("readyok\n"), 10);
-            if (cmd === "stop" && !bestmoveSent) {
-              setTimeout(() => {
-                bestmoveSent = true;
-                socket.write("bestmove 7g7f\n");
-              }, 500);
-            } else if (bestmoveSent) {
-              receivedAfterStop.push(cmd);
-              if (cmd.startsWith("go")) resolve();
-            }
-          }
-        });
-      });
-    });
-
-    ws.send("start_engine test-engine");
-    await waitForEngineReady(ws);
-    ws.send("position startpos");
-    ws.send("go infinite");
-    await new Promise<void>((resolve) => {
-      const listener = (data: WebSocket.RawData) => {
-        if (JSON.parse(data.toString()).state === "thinking") {
-          ws!.off("message", listener);
-          resolve();
-        }
-      };
-      ws!.on("message", listener);
-    });
-
-    ws.send("position startpos moves 7g7f"); // Implicit stop
-    ws.send("setoption name MultiPV value 3");
-    ws.send("gameover win"); // Use gameover instead of usinewgame for sequence test
-    ws.send("setoption name MultiPV value 5");
-    ws.send("gameover draw");
-    ws.send("position startpos moves 7g7f 3g3f");
-    ws.send("go btime 1000 wtime 1000");
-
-    await testFinished;
-    // Expected order: MultiPV (latest) -> gameover (latest) -> position (latest) -> go (latest)
-    expect(receivedAfterStop[0]).toBe("setoption name MultiPV value 5");
-    expect(receivedAfterStop[1]).toBe("gameover draw");
-    expect(receivedAfterStop[2]).toBe("position startpos moves 7g7f 3g3f");
-    expect(receivedAfterStop[3]).toBe("go btime 1000 wtime 1000");
-    ws.send("stop_engine");
-  });
-
-  it("should respect MAX_QUEUE_SIZE and drop old commands", async () => {
-    const sessionId = "test-queue-limit";
-    ws = new WebSocket(`${SERVER_URL}/?sessionId=${sessionId}`, {
-      origin: `http://localhost:${SERVER_PORT}`,
-    });
-    await new Promise<void>((resolve) => ws!.on("open", resolve));
-
-    const receivedCommands: string[] = [];
-    let commandsQueued = false;
-    const testFinished = new Promise<void>((resolve) => {
-      onEngineConnection((socket) => {
-        socket.on("data", (data) => {
-          const cmds = data.toString().split("\n");
-          for (const c of cmds) {
-            const cmd = c.trim();
-            if (cmd === "run test-engine" && !commandsQueued) {
-              commandsQueued = true;
-              for (let i = 0; i < 150; i++) {
-                ws!.send("gameover win");
-              }
-              setTimeout(() => socket.write("usiok\n"), 50);
-            }
-            if (cmd === "isready") setTimeout(() => socket.write("readyok\n"), 10);
-            if (
-              cmd &&
-              !cmd.startsWith("run ") &&
-              cmd !== "usi" &&
-              cmd !== "isready" &&
-              cmd !== "usinewgame"
-            ) {
-              receivedCommands.push(cmd);
-              if (receivedCommands.length >= 100) resolve();
-            }
-          }
-        });
-      });
-    });
-
-    ws.send("start_engine test-engine");
-    await testFinished;
-    expect(receivedCommands.length).toBe(100);
-    expect(receivedCommands.every((c) => c === "gameover win")).toBe(true);
-    ws.send("stop_engine");
-  });
-
-  it("should ignore commands after quit is received", async () => {
-    const sessionId = "test-quit-idempotency";
-    ws = new WebSocket(`${SERVER_URL}/?sessionId=${sessionId}`, {
-      origin: `http://localhost:${SERVER_PORT}`,
-    });
-    await new Promise<void>((resolve) => ws!.on("open", resolve));
-
-    const receivedAfterQuit: string[] = [];
-    let quitProcessed = false;
-    const testFinished = new Promise<void>((resolve) => {
-      onEngineConnection((socket) => {
-        socket.on("data", (data) => {
-          const cmds = data.toString().split("\n");
-          for (const c of cmds) {
-            const cmd = c.trim();
-            if (cmd === "run test-engine") setTimeout(() => socket.write("usiok\n"), 10);
-            if (cmd === "isready") setTimeout(() => socket.write("readyok\n"), 10);
-            if (
-              quitProcessed &&
-              cmd &&
-              !cmd.startsWith("run ") &&
-              cmd !== "usi" &&
-              cmd !== "isready" &&
-              cmd !== "usinewgame"
-            ) {
-              receivedAfterQuit.push(cmd);
-            }
-          }
-        });
-        socket.on("end", () => setTimeout(resolve, 200));
-      });
-    });
-
-    ws.send("start_engine test-engine");
-    await waitForEngineReady(ws);
-    ws.send("quit");
-    quitProcessed = true;
-    ws.send("setoption name MultiPV value 10");
-    ws.send("position startpos");
-    ws.send("go infinite");
-    await testFinished;
-    expect(receivedAfterQuit).toHaveLength(0);
-    ws.send("stop_engine");
   });
 
   it("should force reset session on engine stop timeout", async () => {
@@ -481,9 +389,11 @@ describe("Server USI Protocol & Implicit Stop", () => {
       });
     });
 
+    const instanceIdPromise = waitForInstanceId(ws);
     ws.send("start_engine test-engine");
     await waitForEngineReady(ws);
-    ws.send("go infinite");
+    const instanceId = await instanceIdPromise;
+    sendIdentifiedSearch(ws, instanceId, 1, "position startpos", "go infinite");
 
     // Wait for thinking state to ensure engine is busy.
     await new Promise<void>((resolve) => {
@@ -523,7 +433,7 @@ describe("Server USI Protocol & Implicit Stop", () => {
       });
     });
 
-    ws.send("stop");
+    ws.send(encodeClientRelayMessage({ type: "stopSearch", instanceId, searchId: 1 }));
 
     await resetPromise;
     expect(stopReceived).toBe(true);

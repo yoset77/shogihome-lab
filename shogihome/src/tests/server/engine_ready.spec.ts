@@ -45,12 +45,12 @@ function setup() {
   const output = new PassThrough();
   internal.setupEngineHandlers(output);
   session.attach(ws as unknown as WebSocket);
-  const send = (message: ClientRelayMessage) =>
-    ws.emit("message", encodeClientRelayMessage(message));
+  const send = (message: ClientRelayMessage, target: ReturnType<typeof socket> = ws) => {
+    target.emit("message", encodeClientRelayMessage(message));
+  };
   const startNextGame = () => {
     output.write("usiok\nreadyok\n");
     send({ type: "usi", command: "usinewgame" });
-    send({ type: "usi", command: "gameover draw" });
     engine.write.mockClear();
     ws.send.mockClear();
     send({ type: "usi", command: "usinewgame" });
@@ -93,14 +93,22 @@ describe("relay readiness deadlines", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it.each(["usinewgame", "gameover draw", "go infinite", "go mate infinite"])(
-    "requires fresh readiness after sending %s, even without a completed game",
-    (command) => {
+  it.each(["usinewgame", "search", "mate search"])(
+    "requires fresh readiness after %s, even without a completed game",
+    (action) => {
       const { session, engine, output, send } = setup();
       output.write("usiok\nreadyok\n");
-      send({ type: "usi", command });
-      if (command.startsWith("go")) {
-        output.write(command.startsWith("go mate") ? "checkmate timeout\n" : "bestmove 7g7f\n");
+      if (action === "usinewgame") {
+        send({ type: "usi", command: "usinewgame" });
+      } else {
+        send({
+          type: "search",
+          instanceId: session.internalSnapshot.instanceId,
+          searchId: 1,
+          position: "position startpos",
+          go: action === "mate search" ? "go mate infinite" : "go infinite",
+        });
+        output.write(action === "mate search" ? "checkmate timeout\n" : "bestmove 7g7f\n");
       }
       engine.write.mockClear();
 
@@ -114,101 +122,87 @@ describe("relay readiness deadlines", () => {
     },
   );
 
-  it.each(["raw", "identified"])(
-    "updates the search state and position before writing a %s go command",
-    (route) => {
-      const { session, engine, output, send, messages } = setup();
-      output.write("usiok\nreadyok\n");
-      const instanceId = session.internalSnapshot.instanceId;
-      const position = "position startpos moves 7g7f";
-      const go = "go btime 1000 wtime 1000";
-      engine.write.mockImplementation((line: string) => {
-        if (line !== `${go}\n`) return;
-        expect(session.internalSnapshot).toMatchObject({
-          state: EngineState.THINKING,
-          active: route === "identified" ? 1 : null,
-        });
-        expect(
-          messages()
-            .filter((message) => message.type === "state")
-            .at(-1),
-        ).toMatchObject({
-          state: "thinking",
-        });
-        // A synchronous engine response must already belong to this search.
-        output.write("info depth 10 score cp 20 pv 3c3d\n");
+  it("updates the search state and position before writing a go command", () => {
+    const { session, engine, output, send, messages } = setup();
+    output.write("usiok\nreadyok\n");
+    const instanceId = session.internalSnapshot.instanceId;
+    const position = "position startpos moves 7g7f";
+    const go = "go btime 1000 wtime 1000";
+    engine.write.mockImplementation((line: string) => {
+      if (line !== `${go}\n`) return;
+      expect(session.internalSnapshot).toMatchObject({
+        state: EngineState.THINKING,
+        active: 1,
       });
-
-      if (route === "identified") send({ type: "search", instanceId, searchId: 1, position, go });
-      else {
-        send({ type: "usi", command: position });
-        send({ type: "usi", command: go });
-      }
-
-      expect(engine.write).toHaveBeenLastCalledWith(`${go}\n`);
       expect(
         messages()
-          .filter((message) => message.type === "engineOutput")
+          .filter((message) => message.type === "state")
           .at(-1),
-      ).toEqual({
-        type: "engineOutput",
-        positionCommand: position,
-        output: "info depth 10 score cp 20 pv 3c3d",
-        delay: 0,
-        ...(route === "identified" ? { instanceId, searchId: 1 } : {}),
+      ).toMatchObject({
+        state: "thinking",
       });
-    },
-  );
+      // A synchronous engine response must already belong to this search.
+      output.write("info depth 10 score cp 20 pv 3c3d\n");
+    });
 
-  it.each([false, true])(
-    "closes an unresponsive engine and retains its lease until transport destruction (identified: %s)",
-    (identified) => {
-      const { session, engine, internal, output, send, startNextGame, messages } = setup();
-      resourceRegistry.resetForTest(true, [{ id: "g", name: "G", budget: 4 }]);
-      internal.engineRun.resourceLease = resourceRegistry.acquire({ groupId: "g", cost: 4 });
-      startNextGame();
-      if (identified) {
-        send({
-          type: "search",
-          instanceId: session.internalSnapshot.instanceId,
-          searchId: 1,
-          position: "position startpos",
-          go: "go infinite",
-        });
-      } else {
-        send({ type: "usi", command: "position startpos" });
-        send({ type: "usi", command: "go infinite" });
-      }
-      expect(engine.write).toHaveBeenCalledExactlyOnceWith("isready\n");
-      vi.advanceTimersByTime(RELAY_READY_TIMEOUT_MS - 1);
-      expect(engine.close).not.toHaveBeenCalled();
-      vi.advanceTimersByTime(1);
-      expect(messages()).toContainEqual({
-        type: "error",
-        message: `error: ${t.remoteEngineReadyTimedOut}`,
-        delay: 0,
-      });
-      expect(engine.close).toHaveBeenCalledOnce();
-      expect(engine.destroy).not.toHaveBeenCalled();
-      expect(session.internalSnapshot.state).toBe(EngineState.TERMINATING);
+    send({ type: "search", instanceId, searchId: 1, position, go });
+
+    expect(engine.write).toHaveBeenLastCalledWith(`${go}\n`);
+    expect(
+      messages()
+        .filter((message) => message.type === "engineOutput")
+        .at(-1),
+    ).toEqual({
+      type: "engineOutput",
+      positionCommand: position,
+      output: "info depth 10 score cp 20 pv 3c3d",
+      delay: 0,
+      instanceId,
+      searchId: 1,
+    });
+  });
+
+  it("closes an unresponsive engine and retains its lease until transport destruction", () => {
+    const { session, engine, internal, output, send, startNextGame, messages } = setup();
+    resourceRegistry.resetForTest(true, [{ id: "g", name: "G", budget: 4 }]);
+    internal.engineRun.resourceLease = resourceRegistry.acquire({ groupId: "g", cost: 4 });
+    startNextGame();
+    send({
+      type: "search",
+      instanceId: session.internalSnapshot.instanceId,
+      searchId: 1,
+      position: "position startpos",
+      go: "go infinite",
+    });
+    expect(engine.write).toHaveBeenCalledExactlyOnceWith("isready\n");
+    vi.advanceTimersByTime(RELAY_READY_TIMEOUT_MS - 1);
+    expect(engine.close).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(messages()).toContainEqual({
+      type: "error",
+      message: `error: ${t.remoteEngineReadyTimedOut}`,
+      delay: 0,
+    });
+    expect(engine.close).toHaveBeenCalledOnce();
+    expect(engine.destroy).not.toHaveBeenCalled();
+    expect(session.internalSnapshot.state).toBe(EngineState.TERMINATING);
+    expect(resourceRegistry.groupSnapshot()[0].used).toBe(4);
+    output.write("readyok\nbestmove 7g7f\n");
+    expect(engine.write).toHaveBeenCalledExactlyOnceWith("isready\n");
+    engine.destroy.mockImplementation(() => {
       expect(resourceRegistry.groupSnapshot()[0].used).toBe(4);
-      output.write("readyok\nbestmove 7g7f\n");
-      expect(engine.write).toHaveBeenCalledExactlyOnceWith("isready\n");
-      engine.destroy.mockImplementation(() => {
-        expect(resourceRegistry.groupSnapshot()[0].used).toBe(4);
-      });
-      vi.advanceTimersByTime(ENGINE_STOP_TIMEOUT_MS - 1);
-      expect(engine.destroy).not.toHaveBeenCalled();
-      vi.advanceTimersByTime(1);
-      expect(engine.destroy).toHaveBeenCalledOnce();
-      expect(session.internalSnapshot.state).toBe(EngineState.STOPPED);
-      expect(resourceRegistry.groupSnapshot()[0].used).toBe(0);
-      expect(messages()).toContainEqual({ type: "notice", notice: "engineStopped", delay: 0 });
-      output.write("readyok\n");
-      expect(engine.write).toHaveBeenCalledExactlyOnceWith("isready\n");
-      expect(vi.getTimerCount()).toBe(0);
-    },
-  );
+    });
+    vi.advanceTimersByTime(ENGINE_STOP_TIMEOUT_MS - 1);
+    expect(engine.destroy).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(engine.destroy).toHaveBeenCalledOnce();
+    expect(session.internalSnapshot.state).toBe(EngineState.STOPPED);
+    expect(resourceRegistry.groupSnapshot()[0].used).toBe(0);
+    expect(messages()).toContainEqual({ type: "notice", notice: "engineStopped", delay: 0 });
+    output.write("readyok\n");
+    expect(engine.write).toHaveBeenCalledExactlyOnceWith("isready\n");
+    expect(vi.getTimerCount()).toBe(0);
+  });
 
   it("clears the deadline before starting queued commands and searches on readyok", () => {
     const { session, ws, engine, output, send, startNextGame, messages } = setup();
@@ -280,58 +274,47 @@ describe("relay readiness deadlines", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it.each(["identified", "raw"])(
-    "preserves a queued search's %s stop until readyok and returns its terminal result",
-    (route) => {
-      const { session, engine, output, send, startNextGame } = setup();
-      startNextGame();
-      const instanceId = session.internalSnapshot.instanceId;
-      send({
-        type: "search",
-        instanceId,
-        searchId: 1,
-        position: "position startpos",
-        go: "go infinite",
-      });
-      const stop: ClientRelayMessage =
-        route === "identified"
-          ? { type: "stopSearch", instanceId, searchId: 1 }
-          : { type: "usi", command: "stop" };
-      send(stop);
-      vi.advanceTimersByTime(5000);
-      send(stop);
-      expect(engine.write).toHaveBeenCalledExactlyOnceWith("isready\n");
-      expect(session.internalSnapshot.active).toBeNull();
-      output.write("readyok\n");
-      expect(engine.write.mock.calls.map(([command]) => command)).toEqual([
-        "isready\n",
-        "usinewgame\n",
-        "position startpos\n",
-        "go infinite\n",
-        "stop\n",
-      ]);
-      expect(session.internalSnapshot.state).toBe(EngineState.STOPPING_SEARCH);
-      expect(session.internalSnapshot.active).toBe(1);
-      vi.advanceTimersByTime(4000);
-      send(stop);
-      vi.advanceTimersByTime(ENGINE_STOP_TIMEOUT_MS - 4001);
-      expect(engine.close).not.toHaveBeenCalled();
-      output.write("bestmove 7g7f\n");
-      expect(session.internalSnapshot.terminal?.searchId).toBe(1);
-      expect(session.internalSnapshot.cancelled).toBe(0);
-      expect(session.internalSnapshot.state).toBe(EngineState.READY);
-      expect(vi.getTimerCount()).toBe(0);
-    },
-  );
+  it("preserves a queued search's stop until readyok and returns its terminal result", () => {
+    const { session, engine, output, send, startNextGame } = setup();
+    startNextGame();
+    const instanceId = session.internalSnapshot.instanceId;
+    send({
+      type: "search",
+      instanceId,
+      searchId: 1,
+      position: "position startpos",
+      go: "go infinite",
+    });
+    const stop = () => send({ type: "stopSearch", instanceId, searchId: 1 });
+    stop();
+    vi.advanceTimersByTime(5000);
+    stop();
+    expect(engine.write).toHaveBeenCalledExactlyOnceWith("isready\n");
+    expect(session.internalSnapshot.active).toBeNull();
+    output.write("readyok\n");
+    expect(engine.write.mock.calls.map(([command]) => command)).toEqual([
+      "isready\n",
+      "usinewgame\n",
+      "position startpos\n",
+      "go infinite\n",
+      "stop\n",
+    ]);
+    expect(session.internalSnapshot.state).toBe(EngineState.STOPPING_SEARCH);
+    expect(session.internalSnapshot.active).toBe(1);
+    vi.advanceTimersByTime(4000);
+    stop();
+    vi.advanceTimersByTime(ENGINE_STOP_TIMEOUT_MS - 4001);
+    expect(engine.close).not.toHaveBeenCalled();
+    output.write("bestmove 7g7f\n");
+    expect(session.internalSnapshot.terminal?.searchId).toBe(1);
+    expect(session.internalSnapshot.cancelled).toBe(0);
+    expect(session.internalSnapshot.state).toBe(EngineState.READY);
+    expect(vi.getTimerCount()).toBe(0);
+  });
 
-  it.each([
-    { action: "replace", route: "raw" },
-    { action: "replace", route: "identified" },
-    { action: "cancel", route: "raw" },
-    { action: "cancel", route: "identified" },
-  ])(
-    "does not carry a queued $route stop into the next search after $action",
-    ({ action, route }) => {
+  it.each(["replace", "cancel"] as const)(
+    "does not carry a queued stop into the next search after %s",
+    (action) => {
       const { session, engine, output, send, startNextGame } = setup();
       startNextGame();
       const instanceId = session.internalSnapshot.instanceId;
@@ -344,11 +327,7 @@ describe("relay readiness deadlines", () => {
           go: "go infinite",
         });
       search(1);
-      send(
-        route === "identified"
-          ? { type: "stopSearch", instanceId, searchId: 1 }
-          : { type: "usi", command: "stop" },
-      );
+      send({ type: "stopSearch", instanceId, searchId: 1 });
       if (action === "cancel") send({ type: "cancelSearch", instanceId, through: 1 });
       else search(2);
       output.write("readyok\n");
@@ -382,36 +361,6 @@ describe("relay readiness deadlines", () => {
     expect(engine.write).not.toHaveBeenCalledWith("stop\n");
   });
 
-  it("replays a legacy queued stop through the state machine before later commands", () => {
-    const { session, engine, output, send, startNextGame } = setup();
-    startNextGame();
-    for (const command of [
-      "position startpos",
-      "go infinite",
-      "stop",
-      "position startpos moves 7g7f",
-      "go infinite",
-    ])
-      send({ type: "usi", command });
-    expect(engine.write).toHaveBeenCalledExactlyOnceWith("isready\n");
-    output.write("readyok\n");
-    expect(engine.write.mock.calls.map(([command]) => command)).toEqual([
-      "isready\n",
-      "usinewgame\n",
-      "position startpos\n",
-      "go infinite\n",
-      "stop\n",
-    ]);
-    expect(session.internalSnapshot.state).toBe(EngineState.STOPPING_SEARCH);
-    output.write("bestmove 7g7f\n");
-    expect(engine.write.mock.calls.slice(-2).map(([command]) => command)).toEqual([
-      "position startpos moves 7g7f\n",
-      "go infinite\n",
-    ]);
-    expect(session.internalSnapshot.state).toBe(EngineState.THINKING);
-    expect(vi.getTimerCount()).toBe(0);
-  });
-
   it("starts the stop deadline only when a queued stop reaches the engine", () => {
     const { session, engine, output, send, startNextGame } = setup();
     startNextGame();
@@ -428,118 +377,16 @@ describe("relay readiness deadlines", () => {
     expect(engine.close).not.toHaveBeenCalled();
     output.write("readyok\n");
     vi.advanceTimersByTime(ENGINE_STOP_TIMEOUT_MS - 1);
-    send({ type: "usi", command: "stop" });
+    send({ type: "stopSearch", instanceId, searchId: 1 });
     expect(engine.close).not.toHaveBeenCalled();
     vi.advanceTimersByTime(1);
     expect(engine.close).toHaveBeenCalledOnce();
   });
 
   it.each([false, true])(
-    "preserves a raw post-stop search's stop through replay (new game: %s)",
-    (newGame) => {
-      const { session, engine, output, send } = setup();
-      output.write("usiok\nreadyok\n");
-      for (const command of ["usinewgame", "position startpos", "go infinite"])
-        send({ type: "usi", command });
-      engine.write.mockClear();
-      for (const command of [
-        ...(newGame ? ["usinewgame"] : []),
-        "position startpos moves 7g7f",
-        "go infinite",
-        "stop",
-      ])
-        send({ type: "usi", command });
-      expect(engine.write).toHaveBeenCalledExactlyOnceWith("stop\n");
-      vi.advanceTimersByTime(4000);
-      send({ type: "usi", command: "stop" });
-      output.write("bestmove 7g7f\n");
-      if (newGame) {
-        expect(session.internalSnapshot.state).toBe(EngineState.WAITING_READYOK);
-        expect(engine.write.mock.calls.map(([command]) => command)).toEqual([
-          "stop\n",
-          "isready\n",
-        ]);
-        vi.advanceTimersByTime(ENGINE_STOP_TIMEOUT_MS + 1);
-        expect(engine.close).not.toHaveBeenCalled();
-        output.write("readyok\n");
-      }
-      expect(engine.write.mock.calls.map(([command]) => command)).toEqual([
-        "stop\n",
-        ...(newGame ? ["isready\n", "usinewgame\n"] : []),
-        "position startpos moves 7g7f\n",
-        "go infinite\n",
-        "stop\n",
-      ]);
-      expect(session.internalSnapshot.state).toBe(EngineState.STOPPING_SEARCH);
-      expect(vi.getTimerCount()).toBe(1);
-      vi.advanceTimersByTime(ENGINE_STOP_TIMEOUT_MS - 1);
-      send({ type: "usi", command: "stop" });
-      expect(engine.write.mock.calls.filter(([command]) => command === "stop\n")).toHaveLength(2);
-      expect(engine.close).not.toHaveBeenCalled();
-      output.write("bestmove 3c3d\n");
-      expect(session.internalSnapshot.state).toBe(EngineState.READY);
-      expect(vi.getTimerCount()).toBe(0);
-    },
-  );
-
-  it.each([false, true])(
-    "does not extend the stop deadline when a raw post-stop stop is repeated (replayed: %s)",
-    (replayed) => {
-      const { session, engine, output, send } = setup();
-      output.write("usiok\nreadyok\n");
-      for (const command of [
-        "position startpos",
-        "go infinite",
-        "position startpos moves 7g7f",
-        "go infinite",
-        "stop",
-      ])
-        send({ type: "usi", command });
-      vi.advanceTimersByTime(ENGINE_STOP_TIMEOUT_MS - 1);
-      send({ type: "usi", command: "stop" });
-      if (replayed) {
-        output.write("bestmove 7g7f\n");
-        vi.advanceTimersByTime(ENGINE_STOP_TIMEOUT_MS - 1);
-        send({ type: "usi", command: "stop" });
-      }
-      expect(engine.close).not.toHaveBeenCalled();
-      vi.advanceTimersByTime(1);
-      expect(engine.close).toHaveBeenCalledOnce();
-      expect(session.internalSnapshot.state).toBe(EngineState.TERMINATING);
-      expect(engine.write.mock.calls.filter(([command]) => command === "stop\n")).toHaveLength(
-        replayed ? 2 : 1,
-      );
-    },
-  );
-
-  it.each([
-    ["go btime 1000 wtime 1000"],
-    ["position startpos moves 2g2f", "go infinite"],
-    ["usinewgame", "position startpos moves 2g2f", "go infinite"],
-  ])("does not carry a raw post-stop stop into replacement commands %j", (...replacement) => {
-    const { session, engine, output, send } = setup();
-    output.write("usiok\nreadyok\n");
-    for (const command of [
-      "position startpos",
-      "go infinite",
-      "position startpos moves 7g7f",
-      "go infinite",
-      "stop",
-      ...replacement,
-    ])
-      send({ type: "usi", command });
-    output.write("bestmove 7g7f\n");
-    if (replacement.includes("usinewgame")) output.write("readyok\n");
-    expect(session.internalSnapshot.state).toBe(EngineState.THINKING);
-    expect(engine.write).toHaveBeenLastCalledWith(`${replacement.at(-1)}\n`);
-    expect(engine.write.mock.calls.filter(([command]) => command === "stop\n")).toHaveLength(1);
-    expect(vi.getTimerCount()).toBe(0);
-  });
-
-  it.each([false, true])(
     "keeps the original deadline across browser disconnection (reattach: %s)",
     (reattach) => {
-      const { session, ws, engine, startNextGame } = setup();
+      const { session, ws, engine, send, startNextGame } = setup();
       startNextGame();
       vi.advanceTimersByTime(10_000);
       ws.readyState = WebSocket.CLOSED;
@@ -547,13 +394,8 @@ describe("relay readiness deadlines", () => {
       if (reattach) {
         const replacement = socket();
         session.attach(replacement as unknown as WebSocket);
-        for (const message of [
-          { type: "startEngine", engineId: "test" },
-          { type: "usi", command: "usinewgame" },
-          { type: "usi", command: "isready" },
-        ] satisfies ClientRelayMessage[]) {
-          replacement.emit("message", encodeClientRelayMessage(message));
-        }
+        send({ type: "startEngine", engineId: "test" }, replacement);
+        send({ type: "usi", command: "usinewgame" }, replacement);
       }
       vi.advanceTimersByTime(RELAY_READY_TIMEOUT_MS - 10_001);
       expect(engine.close).not.toHaveBeenCalled();

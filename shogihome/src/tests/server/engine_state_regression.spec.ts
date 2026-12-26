@@ -3,7 +3,11 @@ import { EngineState } from "@/server/engine/types";
 import { resourceRegistry, type ResourceLease } from "@/server/engine/resources";
 import { CONNECTION_PROTECTION_TIMEOUT, ENGINE_STOP_TIMEOUT_MS } from "@/server/config";
 import { saveAnalysisResults } from "@/server/database/sqlite";
-import type { ClientRelayMessage, SessionRelayPayload } from "@/common/engine/relay_protocol";
+import {
+  encodeClientRelayMessage,
+  type ClientRelayMessage,
+  type SessionRelayPayload,
+} from "@/common/engine/relay_protocol";
 import { vi, describe, it, expect, beforeEach, type Mock } from "vitest";
 import { PassThrough } from "stream";
 
@@ -64,19 +68,23 @@ describe("Engine State Regression Tests", () => {
 
   it("should finish the pending search before stop_engine closes the engine", () => {
     const stream = new PassThrough();
-    // 1. Move to THINKING
-    tSession.engineState = EngineState.THINKING;
+    tSession.engineState = EngineState.READY;
     tSession.engineRun.handle = {
       write: vi.fn(),
       close: vi.fn(() => tSession.onEngineClose()),
     };
     tSession.setupEngineHandlers(stream);
-
-    // 2. Trigger stop to enter STOPPING_SEARCH
-    tSession.handleMessage({ type: "usi", command: "stop" });
+    const instanceId = session.internalSnapshot.instanceId;
+    tSession.handleMessage({
+      type: "search",
+      instanceId,
+      searchId: 1,
+      position: "position startpos",
+      go: "go infinite",
+    });
+    tSession.handleMessage({ type: "stopSearch", instanceId, searchId: 1 });
     expect(tSession.engineState).toBe(EngineState.STOPPING_SEARCH);
 
-    // 3. Send stop_engine while in STOPPING_SEARCH
     tSession.handleMessage({ type: "stopEngine" });
 
     expect(tSession.engineState).toBe(EngineState.STOPPING_ENGINE);
@@ -95,8 +103,9 @@ describe("Engine State Regression Tests", () => {
     };
 
     const messageListener = mockWs.on.mock.calls.find(([event]) => event === "message")?.[1];
-    messageListener?.("stop ");
+    messageListener?.("  usinewgame  ");
 
+    // usinewgame while thinking implicitly stops the active search.
     expect(tSession.engineState).toBe(EngineState.STOPPING_SEARCH);
     expect(tSession.engineRun.handle.write).toHaveBeenCalledWith("stop\n");
   });
@@ -224,10 +233,12 @@ describe("Engine State Regression Tests", () => {
 
     messageListener?.("position startpos", true);
     messageListener?.("setoption name USI_Hash value 1024");
-    messageListener?.("position startpos");
+    messageListener?.("setoption name MultiPV value 3");
 
     expect(tSession.engineRun.handle.write).toHaveBeenCalledOnce();
-    expect(tSession.engineRun.handle.write).toHaveBeenCalledWith("position startpos\n");
+    expect(tSession.engineRun.handle.write).toHaveBeenCalledWith(
+      "setoption name MultiPV value 3\n",
+    );
     expect(tSession.engineState).toBe(EngineState.READY);
   });
 
@@ -292,17 +303,18 @@ describe("Engine State Regression Tests", () => {
   });
 
   it.each([EngineState.STOPPED, EngineState.UNINITIALIZED])(
-    "should reject game lifecycle commands when engine is in state %s",
+    "should reject usinewgame when engine is in state %s",
     (state) => {
       const commandQueue: string[] = [];
       tSession.engineState = state;
       (tSession as unknown as { commandQueue: string[] }).commandQueue = commandQueue;
+      const onMessage = mockWs.on.mock.calls.find(([event]) => event === "message")?.[1];
+      expect(onMessage).toBeTypeOf("function");
 
-      tSession.handleMessage({ type: "usi", command: "usinewgame" });
-      tSession.handleMessage({ type: "usi", command: "gameover lose" });
+      onMessage!(encodeClientRelayMessage({ type: "usi", command: "usinewgame" }), false);
 
       expect(commandQueue).toHaveLength(0);
-      expect(mockWs.send).toHaveBeenCalledTimes(2);
+      expect(mockWs.send).toHaveBeenCalledTimes(1);
       expect(mockWs.send).toHaveBeenCalledWith(expect.stringContaining("engine not ready"));
     },
   );
@@ -329,29 +341,6 @@ describe("Engine State Regression Tests", () => {
 
     expect(tSession.engineState).toBe(EngineState.THINKING);
     expect(engineHandle.close).not.toHaveBeenCalled();
-  });
-
-  it("should not replay go before a newer queued position after stop", async () => {
-    const stream = new PassThrough();
-    tSession.engineState = EngineState.STOPPING_SEARCH;
-    tSession.engineRun.handle = {
-      write: vi.fn(),
-      close: vi.fn(),
-    };
-    tSession.postStopCommandQueue.push(
-      "position startpos moves 7g7f",
-      "go infinite",
-      "position startpos moves 2g2f",
-    );
-    tSession.setupEngineHandlers(stream);
-
-    stream.write("bestmove 7g7f\n");
-
-    await vi.waitFor(() => {
-      expect(tSession.engineState).toBe(EngineState.READY);
-    });
-    expect(tSession.engineRun.handle.write).toHaveBeenCalledTimes(1);
-    expect(tSession.engineRun.handle.write).toHaveBeenCalledWith("position startpos moves 2g2f\n");
   });
 
   it("should not send late bestmove while terminating", async () => {
@@ -381,121 +370,6 @@ describe("Engine State Regression Tests", () => {
     }
 
     expect(tSession.messageBuffer.length).toBeLessThanOrEqual(50);
-  });
-
-  it("should keep the engine alive when reconnecting after multiple position updates", async () => {
-    const stream = new PassThrough();
-    const engineHandle = {
-      write: vi.fn(),
-      close: vi.fn(() => tSession.onEngineClose()),
-    };
-    tSession.engineState = EngineState.THINKING;
-    tSession.engineRun.handle = engineHandle;
-    tSession.setupEngineHandlers(stream);
-
-    tSession.handleDisconnect(mockWs);
-
-    expect(engineHandle.close).not.toHaveBeenCalled();
-    expect(tSession.engineState).toBe(EngineState.THINKING);
-
-    const reconnectedWs: MockExtendedWebSocket = {
-      send: vi.fn(),
-      terminate: vi.fn(),
-      close: vi.fn(),
-      on: vi.fn(),
-      readyState: 1,
-    };
-    session.attach(reconnectedWs as unknown as Parameters<EngineSession["attach"]>[0]);
-
-    tSession.handleMessage({ type: "usi", command: "position startpos moves 7g7f" });
-    tSession.handleMessage({ type: "usi", command: "go infinite" });
-    tSession.handleMessage({ type: "usi", command: "position startpos moves 2g2f" });
-    tSession.handleMessage({ type: "usi", command: "go infinite" });
-
-    expect(engineHandle.close).not.toHaveBeenCalled();
-    expect(engineHandle.write).toHaveBeenCalledWith("stop\n");
-    expect(tSession.engineState).toBe(EngineState.STOPPING_SEARCH);
-
-    stream.write("bestmove resign\n");
-
-    await vi.waitFor(() => {
-      expect(tSession.engineState).toBe(EngineState.THINKING);
-    });
-    expect(engineHandle.close).not.toHaveBeenCalled();
-    expect(engineHandle.write).toHaveBeenCalledWith("position startpos moves 2g2f\n");
-    expect(engineHandle.write).toHaveBeenCalledWith("go infinite\n");
-    expect(engineHandle.write).not.toHaveBeenCalledWith("position startpos moves 7g7f\n");
-  });
-
-  it("should pause the stop timeout while disconnected and restart it after reconnect", async () => {
-    vi.useFakeTimers();
-    try {
-      const engineHandle = {
-        write: vi.fn(),
-        close: vi.fn(),
-      };
-      tSession.engineState = EngineState.THINKING;
-      tSession.engineRun.handle = engineHandle;
-
-      tSession.handleMessage({ type: "usi", command: "stop" });
-      expect(tSession.engineState).toBe(EngineState.STOPPING_SEARCH);
-      tSession.handleDisconnect(mockWs);
-
-      await vi.advanceTimersByTimeAsync(10000);
-      expect(engineHandle.close).not.toHaveBeenCalled();
-
-      const reconnectedWs: MockExtendedWebSocket = {
-        send: vi.fn(),
-        terminate: vi.fn(),
-        close: vi.fn(),
-        on: vi.fn(),
-        readyState: 1,
-      };
-      session.attach(reconnectedWs as unknown as Parameters<EngineSession["attach"]>[0]);
-
-      await vi.advanceTimersByTimeAsync(9999);
-      expect(engineHandle.close).not.toHaveBeenCalled();
-      await vi.advanceTimersByTimeAsync(1);
-      expect(engineHandle.close).toHaveBeenCalledOnce();
-    } finally {
-      vi.clearAllTimers();
-      vi.useRealTimers();
-    }
-  });
-
-  it("should not restart the stop timeout if bestmove arrived while disconnected", async () => {
-    vi.useFakeTimers();
-    try {
-      const stream = new PassThrough();
-      const engineHandle = {
-        write: vi.fn(),
-        close: vi.fn(),
-      };
-      tSession.engineState = EngineState.THINKING;
-      tSession.engineRun.handle = engineHandle;
-      tSession.setupEngineHandlers(stream);
-
-      tSession.handleMessage({ type: "usi", command: "stop" });
-      tSession.handleDisconnect(mockWs);
-      stream.write("bestmove resign\n");
-      await vi.advanceTimersByTimeAsync(0);
-      expect(tSession.engineState).toBe(EngineState.READY);
-
-      const reconnectedWs: MockExtendedWebSocket = {
-        send: vi.fn(),
-        terminate: vi.fn(),
-        close: vi.fn(),
-        on: vi.fn(),
-        readyState: 1,
-      };
-      session.attach(reconnectedWs as unknown as Parameters<EngineSession["attach"]>[0]);
-      await vi.advanceTimersByTimeAsync(10000);
-
-      expect(engineHandle.close).not.toHaveBeenCalled();
-    } finally {
-      vi.clearAllTimers();
-      vi.useRealTimers();
-    }
   });
 
   it("should save bounded PVs when MultiPV order changes before bestmove", async () => {

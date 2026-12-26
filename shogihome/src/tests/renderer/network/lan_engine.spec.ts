@@ -1,11 +1,13 @@
 import { LanEngine } from "@/renderer/network/lan_engine";
 import { isActiveLanPlayerSession, LanPlayer } from "@/renderer/players/lan_player";
 import { vi, describe, it, expect, beforeEach, afterEach, type Mock } from "vitest";
-import { GameResult } from "@/common/game/result";
 import { LogLevel } from "@/common/log";
 import api from "@/renderer/ipc/api";
 import { searchSnapshot } from "@/tests/helpers/engine_relay";
-import { encodeSessionRelayMessage } from "@/common/engine/relay_protocol";
+import {
+  encodeSessionRelayMessage,
+  type RelayControlCommand,
+} from "@/common/engine/relay_protocol";
 
 interface MockWebSocket {
   readyState: number;
@@ -169,13 +171,13 @@ describe("LanEngine", () => {
       mockWs.send.mockImplementationOnce(() => {
         throw new Error("Send failed");
       });
-      engine.sendUsiCommand("stop");
+      engine.sendUsiCommand("usinewgame");
       engine.disconnect();
 
       expect(log.mock.calls).toEqual([
         [LogLevel.WARN, "Failed to send relay command, buffering: Error: Send failed"],
       ]);
-      expect(mockWs.send.mock.calls).toEqual([["stop"], ["stop"]]);
+      expect(mockWs.send.mock.calls).toEqual([["usinewgame"], ["usinewgame"]]);
       expect(mockWs.close).toHaveBeenCalled();
       expect((engine as unknown as { ws: MockWebSocket | null }).ws).toBeNull();
     } finally {
@@ -190,7 +192,7 @@ describe("LanEngine", () => {
     mockWs.onopen?.();
     await connectPromise;
 
-    engine.sendUsiCommand("setoption name USI_Hash value 1024");
+    engine.sendUsiCommand("setoption name USI_Hash value 1024" as RelayControlCommand);
 
     expect(mockWs.send).not.toHaveBeenCalledWith("setoption name USI_Hash value 1024");
   });
@@ -203,13 +205,14 @@ describe("LanEngine", () => {
     await connect;
 
     engine.readyNewGame();
-    engine.gameover(GameResult.DRAW);
     engine.setMultiPV(3);
     for (const value of [-1, 0, 11, NaN]) engine.setMultiPV(value);
+    // Raw USI beyond usinewgame/MultiPV is not forwarded over the public relay.
+    engine.sendUsiCommand("gameover draw" as RelayControlCommand);
+    engine.sendUsiCommand("position startpos" as RelayControlCommand);
 
     expect(mockWs.send.mock.calls.map(([command]) => command)).toEqual([
       "usinewgame",
-      "gameover draw",
       "setoption name MultiPV value 3",
     ]);
     engine.disconnect();

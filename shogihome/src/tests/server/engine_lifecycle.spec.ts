@@ -4,7 +4,7 @@ import net from "node:net";
 import readline from "node:readline";
 import { PassThrough } from "node:stream";
 import { WebSocket } from "ws";
-import { decodeServerRelayMessage } from "@/common/engine/relay_protocol";
+import { decodeServerRelayMessage, encodeClientRelayMessage } from "@/common/engine/relay_protocol";
 import { t } from "@/common/i18n";
 import {
   ANALYSIS_DB_MIN_DEPTH,
@@ -61,13 +61,33 @@ describe("engine transport lifetimes", () => {
       expect(session.internalSnapshot.state).toBe(EngineState.READY);
       return engine;
     };
+    const search = (position = "position startpos", go = "go infinite", searchId = 1) =>
+      ws.emit(
+        "message",
+        encodeClientRelayMessage({
+          type: "search",
+          instanceId: session.internalSnapshot.instanceId,
+          searchId,
+          position,
+          go,
+        }),
+      );
+    const stop = (searchId = 1) =>
+      ws.emit(
+        "message",
+        encodeClientRelayMessage({
+          type: "stopSearch",
+          instanceId: session.internalSnapshot.instanceId,
+          searchId,
+        }),
+      );
     const messages = () =>
       ws.send.mock.calls.map(([frame]) => {
         const decoded = decodeServerRelayMessage(frame);
         if (!decoded.ok) throw new Error(decoded.error);
         return decoded.value;
       });
-    return { session, ws, start, ready, readers, messages, sockets };
+    return { session, ws, start, ready, readers, messages, search, stop, sockets };
   }
 
   let fixture: ReturnType<typeof setup>;
@@ -518,15 +538,17 @@ describe("engine transport lifetimes", () => {
   it.each(["readiness", "stop"])(
     "ignores a captured %s timeout without clearing the next engine's deadline",
     async (phase) => {
-      const { session, ws, ready } = fixture;
+      const { session, ws, ready, search, stop } = fixture;
       const timeouts = vi.spyOn(globalThis, "setTimeout");
       const beginWait = () => {
         if (phase === "stop") {
-          for (const command of ["position startpos", "go infinite", "stop"])
-            ws.emit("message", command);
+          search();
+          stop();
         } else {
-          for (const command of ["usinewgame", "gameover draw", "usinewgame"])
-            ws.emit("message", command);
+          // The first usinewgame consumes startup readiness; the second starts
+          // the new-game readiness wait whose timeout this test captures.
+          ws.emit("message", encodeClientRelayMessage({ type: "usi", command: "usinewgame" }));
+          ws.emit("message", encodeClientRelayMessage({ type: "usi", command: "usinewgame" }));
         }
       };
       const first = await ready();
@@ -560,14 +582,13 @@ describe("engine transport lifetimes", () => {
     "bestmove invalid",
     "WRAPPER_ERROR: Relay failed",
   ])("ignores old output after another engine starts: %s", async (line) => {
-    const { session, ws, ready, readers } = fixture;
+    const { session, ws, ready, readers, search } = fixture;
     const first = await ready();
     const reader = readers.mock.results.at(-1)!.value as readline.Interface;
     const oldLines = reader.listeners("line");
     first.socket.emit("error", new Error("Connection reset"));
     await ready();
-    ws.emit("message", "position startpos moves 7g7f");
-    ws.emit("message", "go infinite");
+    search("position startpos moves 7g7f");
     const snapshot = session.internalSnapshot;
     ws.send.mockClear();
 
@@ -580,10 +601,9 @@ describe("engine transport lifetimes", () => {
   });
 
   it("bounds both shutdown phases without saving partial analysis or releasing resources early", async () => {
-    const { session, ws, ready } = fixture;
+    const { session, ws, ready, search } = fixture;
     const engine = await ready();
-    ws.emit("message", "position startpos");
-    ws.emit("message", "go infinite");
+    search();
     engine.socket.emit(
       "data",
       Buffer.from(`info depth ${ANALYSIS_DB_MIN_DEPTH} score cp 20 pv 7g7f\n`),

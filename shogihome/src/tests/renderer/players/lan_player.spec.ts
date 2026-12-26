@@ -9,6 +9,8 @@ import { USIPlayerMonitor } from "@/renderer/store/usi";
 import { yaneuraouRepetitionInfos, yaneuraouRepetitionPosition } from "@/tests/helpers/usi";
 import { searchSnapshot } from "@/tests/helpers/engine_relay";
 import { GameResult } from "@/common/game/result";
+import { LogLevel } from "@/common/log";
+import api from "@/renderer/ipc/api";
 
 vi.mock("@/renderer/network/lan_engine");
 vi.mock("@/renderer/players/usi_events");
@@ -509,13 +511,37 @@ describe("LanPlayer", () => {
     const player = new LanPlayer("research_main", "test-engine", "Test");
     await launchPlayer(player);
     await player.readyNewGame();
-    await player.gameover(GameResult.DRAW);
     await player.setMultiPV(3);
     expect(LanEngine.prototype.readyNewGame).toHaveBeenCalledOnce();
-    expect(LanEngine.prototype.gameover).toHaveBeenCalledExactlyOnceWith(GameResult.DRAW);
     expect(LanEngine.prototype.setMultiPV).toHaveBeenCalledExactlyOnceWith(3);
     expect(LanEngine.prototype.sendUsiCommand).not.toHaveBeenCalled();
     await player.close();
+  });
+
+  it("stops research and warns instead of sending a raw gameover command", async () => {
+    const log = vi.spyOn(api, "log").mockImplementation(() => {});
+    try {
+      const player = new LanPlayer("research_main", "test-engine", "Test");
+      await launchPlayer(player);
+      const usi = "position startpos";
+      await player.startResearch(new Position(), usi);
+      expect((player as unknown as { isThinking: boolean }).isThinking).toBe(true);
+
+      const gameoverPromise = player.gameover(GameResult.DRAW);
+      await vi.advanceTimersByTimeAsync(100);
+      sendOutput({ sfen: usi, info: "bestmove 7g7f" });
+      await gameoverPromise;
+
+      expect(LanEngine.prototype.sendUsiCommand).not.toHaveBeenCalled();
+      expect((player as unknown as { isThinking: boolean }).isThinking).toBe(false);
+      expect(log).toHaveBeenCalledWith(
+        LogLevel.WARN,
+        "LanPlayer.gameover is ignored: public relay has no game session",
+      );
+      await player.close();
+    } finally {
+      log.mockRestore();
+    }
   });
 
   it("sends go btime/wtime/byoyomi when starting research with a time limit", async () => {
