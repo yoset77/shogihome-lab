@@ -36,7 +36,7 @@
   },
   "dependencies": {
     "@bufbuild/protobuf": "^2.17.0",
-    "@github/hotkey": "^4.0.1",
+    "@github/hotkey": "^5.0.0",
     "@hono/node-server": "^2.1.11",
     "async-lock": "^1.5.0",
     "chart.js": "^4.6.2",
