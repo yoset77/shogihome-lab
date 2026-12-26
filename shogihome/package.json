@@ -46,7 +46,7 @@
     "escape-html": "^1.0.3",
     "hono": "^4.13.23",
     "hono-rate-limiter": "^0.5.4",
-    "html-to-image": "^1.11.13",
+    "html-to-image": "^2.3.3",
     "jimp": "^2.2.2",
     "log4js": "^6.9.1",
     "onnxruntime-web": "^1.30.0",
