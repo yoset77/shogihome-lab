@@ -215,6 +215,62 @@ describe("LanEngine", () => {
     engine.disconnect();
   });
 
+  it("sends stop_engine on pagehide only when an engine was started", async () => {
+    const engine = new LanEngine("test-session");
+    const connect = engine.connect();
+    mockWs.readyState = 1;
+    mockWs.onopen?.();
+    await connect;
+
+    engine.startEngine("test-engine");
+    mockWs.send.mockClear();
+
+    window.dispatchEvent(new Event("pagehide"));
+
+    expect(mockWs.send.mock.calls.map(([command]) => command)).toEqual(["stop_engine"]);
+    expect(mockWs.close).toHaveBeenCalled();
+  });
+
+  it("does not send stop_engine on pagehide when no engine was started", async () => {
+    const engine = new LanEngine("test-session");
+    const connect = engine.connect();
+    mockWs.readyState = 1;
+    mockWs.onopen?.();
+    await connect;
+    mockWs.send.mockClear();
+
+    window.dispatchEvent(new Event("pagehide"));
+
+    expect(mockWs.send).not.toHaveBeenCalled();
+    expect(mockWs.close).toHaveBeenCalled();
+  });
+
+  it("drops buffered commands on pagehide without flushing or reconnecting", async () => {
+    const engine = new LanEngine("test-session");
+    const connect = engine.connect();
+    mockWs.readyState = 1;
+    mockWs.onopen?.();
+    await connect;
+
+    // Lose the socket, then buffer a start that must never be flushed after pagehide.
+    mockWs.readyState = 3;
+    engine.startEngine("test-engine");
+    mockWs.send.mockClear();
+
+    window.dispatchEvent(new Event("pagehide"));
+    expect(mockWs.send).not.toHaveBeenCalled();
+
+    const socketCount = vi.mocked(WebSocket).mock.calls.length;
+    Object.defineProperty(document, "visibilityState", {
+      value: "visible",
+      writable: true,
+      configurable: true,
+    });
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(vi.mocked(WebSocket).mock.calls.length).toBe(socketCount);
+    engine.disconnect();
+  });
+
   it("holds identified commands until a snapshot and sends cancellation before search and stop", async () => {
     const engine = new LanEngine("test-session");
     const connect = engine.connect();

@@ -172,6 +172,30 @@ describe("LanPlayer Mate Search", () => {
     );
   });
 
+  it("rounds fractional mate search limits to whole milliseconds", async () => {
+    const player = new LanPlayer("test-session", "test-engine", "Test Engine");
+    await launchPlayer(player);
+
+    const pos = new Position();
+    const handler = {
+      onCheckmate: vi.fn(),
+      onNoMate: vi.fn(),
+      onTimeout: vi.fn(),
+      onNotImplemented: vi.fn(),
+      onError: vi.fn(),
+    };
+
+    await player.startMateSearch(pos, "position startpos", 1.005, handler);
+
+    expect(mockLanEngine.sendSearch).toHaveBeenCalledWith({
+      type: "search",
+      instanceId: "test-instance",
+      searchId: 1,
+      position: "position startpos",
+      go: "go mate 1005",
+    });
+  });
+
   it("should call dispatchUSIInfoUpdate for info messages even if onSearchInfo is undefined", async () => {
     const player = new LanPlayer("test-session", "test-engine", "Test Engine");
     await launchPlayer(player);

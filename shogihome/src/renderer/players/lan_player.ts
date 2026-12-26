@@ -27,6 +27,12 @@ function normalizeEngineId(engineId: string): string {
 
 const lanPlayers: { [sessionID: number]: LanPlayer } = {};
 
+function toLimitMs(seconds?: number): number | undefined {
+  if (seconds === undefined || !(seconds > 0)) return undefined;
+  const ms = Math.max(1, Math.round(seconds * 1000));
+  return Number.isSafeInteger(ms) ? ms : undefined;
+}
+
 export function isActiveLanPlayerSession(sessionID: number): boolean {
   return !!lanPlayers[sessionID];
 }
@@ -305,7 +311,11 @@ export class LanPlayer implements Player {
     });
   }
 
-  async startResearch(position: ImmutablePosition, usi: string): Promise<void> {
+  async startResearch(
+    position: ImmutablePosition,
+    usi: string,
+    maxSeconds?: number,
+  ): Promise<void> {
     const generation = ++this.searchGeneration;
     return this.lock.acquire("search", async () => {
       if (generation !== this.searchGeneration) return;
@@ -320,7 +330,14 @@ export class LanPlayer implements Player {
         this.throwIfUnavailable();
         if (generation !== this.searchGeneration) return;
       }
-      this.sendSearch(usi, "go infinite");
+      // The engine enforces the per-position limit itself in byoyomi mode,
+      // so neither side needs a timer. Round to whole milliseconds so decimal
+      // settings still produce a valid USI command.
+      const byoyomiMs = toLimitMs(maxSeconds);
+      this.sendSearch(
+        usi,
+        byoyomiMs === undefined ? "go infinite" : `go btime 0 wtime 0 byoyomi ${byoyomiMs}`,
+      );
       this.isThinking = true;
       triggerOnStartSearch(this._sessionID, this.position);
     });
@@ -356,7 +373,8 @@ export class LanPlayer implements Player {
         this.throwIfUnavailable();
         if (generation !== this.searchGeneration) return;
       }
-      this.sendSearch(usi, "go mate" + (maxSeconds ? ` ${maxSeconds * 1000}` : " infinite"));
+      const limitMs = toLimitMs(maxSeconds);
+      this.sendSearch(usi, limitMs === undefined ? "go mate infinite" : `go mate ${limitMs}`);
       this.isThinking = true;
       triggerOnStartSearch(this._sessionID, this.position);
     });

@@ -28,7 +28,6 @@ type ResearchErrorCallback = (e: unknown) => void;
 
 type Engine = {
   usi: LanPlayer;
-  timer?: NodeJS.Timeout;
   paused: boolean;
 };
 
@@ -151,16 +150,7 @@ export class ResearchManager {
         return;
       }
       // 一時停止中のエンジンを除いて探索を開始する。
-      this.engines.forEach((engine) => {
-        if (engine.paused) {
-          return;
-        }
-        engine.usi.startResearch(record.position, record.usi).catch((e) => {
-          this.onError(e);
-        });
-        // タイマーを初期化する。
-        this.setupTimer(engine);
-      });
+      this.engines.forEach((engine) => this.startSearch(engine, record));
       // 同期済みフラグを立てる。
       this.synced = true;
       // 一時停止からの再開のために棋譜を覚えておく。
@@ -211,24 +201,12 @@ export class ResearchManager {
         return;
       }
       engine.paused = false;
-      if (this.record) {
-        engine.usi.startResearch(this.record.position, this.record.usi).catch((e) => {
-          this.onError(e);
-        });
-        // タイマーを初期化する。
-        this.setupTimer(engine);
-      }
+      if (this.record) this.startSearch(engine, this.record);
     } else {
       this.engines.forEach((engine) => {
         if (engine.paused) {
           engine.paused = false;
-          if (this.record) {
-            engine.usi.startResearch(this.record.position, this.record.usi).catch((e) => {
-              this.onError(e);
-            });
-            // タイマーを初期化する。
-            this.setupTimer(engine);
-          }
+          if (this.record) this.startSearch(engine, this.record);
         }
       });
     }
@@ -251,13 +229,7 @@ export class ResearchManager {
       .stop()
       .then(() => engine.usi.setMultiPV(multiPV))
       .then(() => {
-        if (this.record && !engine.paused) {
-          engine.usi.startResearch(this.record.position, this.record.usi).catch((e) => {
-            this.onError(e);
-          });
-          // タイマーを初期化する。
-          this.setupTimer(engine);
-        }
+        if (this.record && !engine.paused) this.startSearch(engine, this.record);
       })
       .catch((e) => {
         this.onError(e);
@@ -268,15 +240,15 @@ export class ResearchManager {
     return this.engines.some((engine) => engine.usi.sessionID === sessionID);
   }
 
-  private setupTimer(engine: Engine) {
-    clearTimeout(engine.timer);
-    if (this.settings.enableMaxSeconds && this.settings.maxSeconds > 0) {
-      engine.timer = setTimeout(() => {
-        engine.usi.stop().catch((e) => {
-          this.onError(e);
-        });
-      }, this.settings.maxSeconds * 1e3);
-    }
+  private startSearch(engine: Engine, record: ImmutableRecord) {
+    if (engine.paused) return;
+    const maxSeconds =
+      this.settings.enableMaxSeconds && this.settings.maxSeconds > 0
+        ? this.settings.maxSeconds
+        : undefined;
+    engine.usi.startResearch(record.position, record.usi, maxSeconds).catch((e) => {
+      this.onError(e);
+    });
   }
 
   close(waitForStopped = false): Promise<void> {
@@ -290,7 +262,6 @@ export class ResearchManager {
     this.lazyPositionUpdate.clear();
     const enginesToClose = this.engines;
     this.engines = [];
-    enginesToClose.forEach((engine) => clearTimeout(engine.timer));
     this.closingPromise = Promise.allSettled(
       enginesToClose.map((engine) => engine.usi.close(waitForStopped)),
     ).then((results) => {
