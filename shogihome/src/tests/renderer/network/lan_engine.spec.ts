@@ -248,6 +248,29 @@ describe("LanEngine", () => {
     expect(mockWs.close).toHaveBeenCalled();
   });
 
+  it.each([false, true])(
+    "does not reconnect or stop the engine again on termination after pagehide (wait: %s)",
+    async (waitForStopped) => {
+      const engine = new LanEngine("test-session");
+      const connect = engine.connect();
+      mockWs.readyState = WebSocket.OPEN;
+      mockWs.onopen?.();
+      await connect;
+      engine.startEngine("test-engine");
+      mockWs.send.mockClear();
+      mockWs.close.mockClear();
+
+      window.dispatchEvent(new Event("pagehide"));
+      const socketCount = vi.mocked(WebSocket).mock.calls.length;
+
+      await expect(engine.terminateEngine(waitForStopped)).resolves.toBe(false);
+      expect(mockWs.send.mock.calls.map(([command]) => command)).toEqual(["stop_engine"]);
+      expect(mockWs.close).toHaveBeenCalledOnce();
+      expect(vi.mocked(WebSocket).mock.calls.length).toBe(socketCount);
+      expect(vi.getTimerCount()).toBe(0);
+    },
+  );
+
   it("drops buffered commands on pagehide without flushing or reconnecting", async () => {
     const engine = new LanEngine("test-session");
     const connect = engine.connect();

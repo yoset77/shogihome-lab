@@ -39,6 +39,8 @@ export class LanEngine {
   private reconnectAttempts = 0;
   private reconnectTimeout: number | null = null;
   private isExplicitlyClosed = true;
+  // Once pagehide runs, teardown must not reconnect to stop this session's engine.
+  private closedByPageHide = false;
   private terminatingEngine = false;
   private _status: LanEngineStatus = "disconnected";
   private statusListeners: ((status: LanEngineStatus) => void)[] = [];
@@ -169,6 +171,7 @@ export class LanEngine {
   };
 
   private onPageHide = () => {
+    this.closedByPageHide = true;
     // The page is going away, so this session will not be reused. Drop queued
     // commands and best-effort stop a started engine on the current socket;
     // never reconnect or wait for a reply during unload.
@@ -494,6 +497,7 @@ export class LanEngine {
   // (requires waitForStopped); false when the confirmation was requested but not
   // obtained, or not requested at all.
   async terminateEngine(waitForStopped = false): Promise<boolean> {
+    if (this.closedByPageHide) return false;
     this.terminatingEngine = true;
     this.clearReconnect();
     // Never replay a cancelled startup or its USI commands on the teardown socket.
