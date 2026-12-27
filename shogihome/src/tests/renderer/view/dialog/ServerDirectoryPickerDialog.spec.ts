@@ -174,7 +174,8 @@ describe("server directory picker dialog", () => {
     expect(field.props("value")).toBe("server://");
     expect(mocks.start).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(field.get("button").element);
-    press(wrapper.get('[data-hotkey="Enter"]').element, "Enter");
+    (document.activeElement as HTMLElement).blur();
+    press(document.body, "Enter");
     expect(mocks.start).toHaveBeenCalledOnce();
   });
 });
