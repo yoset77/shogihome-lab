@@ -677,6 +677,10 @@ export type Texts = {
   noKifuFound: string;
   noKifuFoundCheckKifuDir: string;
   saveToServer: string;
+  saveRecordFile: string;
+  serverOverwrite: string;
+  thisDevice: string;
+  download: string;
   upload: string;
   uploadDestination: string;
   uploadFileName: string;

@@ -2303,6 +2303,12 @@ describe("store/index", () => {
 
     await store.saveRecord({ path: "server://games/sample.kif" });
 
+    // A plain save to the open path asks before overwriting; only the explicit overwrite skips it.
+    expect(mockAPI.saveServerKifu).toHaveBeenCalledWith(
+      "games/sample.kif",
+      expect.any(Uint8Array),
+      false,
+    );
     expect(store.serverKifuPath).toBe("Games/sample.kif");
     expect(mockAPI.addRecordFileHistory).toHaveBeenLastCalledWith("server://Games/sample.kif");
   });

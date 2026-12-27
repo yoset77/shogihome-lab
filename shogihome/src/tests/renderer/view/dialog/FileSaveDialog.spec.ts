@@ -65,7 +65,7 @@ describe("file save dialog", () => {
     expect(input.element.selectionEnd).toBe(input.element.value.length);
     await input.setValue("final");
     await wrapper.get("select").setValue(".jkf");
-    expect(wrapper.get(".destination").text()).toBe("server://games/final.jkf");
+    expect(wrapper.find(".destination").exists()).toBe(false);
     expect(wrapper.emitted("select")).toBeUndefined();
     await wrapper.get("form").trigger("submit");
     expect(wrapper.emitted("select")).toEqual([["server://games/final.jkf"]]);
@@ -117,7 +117,7 @@ describe("file save dialog", () => {
     await flushPromises();
     expect(wrapper.emitted("cancel")).toBeUndefined();
     expect(wrapper.emitted("select")).toBeUndefined();
-    expect(wrapper.get(".destination").text()).toBe("server://games/current.kif");
+    expect(wrapper.find(".destination").exists()).toBe(false);
     expect(document.activeElement).toBe(wrapper.get("fieldset button").element);
 
     await wrapper.get("fieldset button").trigger("click");
@@ -128,11 +128,97 @@ describe("file save dialog", () => {
     press(picker.get('[data-hotkey="Enter"]').element, "Enter");
     await flushPromises();
     expect(wrapper.findComponent(ServerDirectoryPickerDialog).exists()).toBe(false);
-    expect(wrapper.get(".destination").text()).toBe("server://current.kif");
+    expect(wrapper.get("fieldset input").element).toHaveProperty("value", "");
     expect(wrapper.emitted("select")).toBeUndefined();
     press(wrapper.get('[data-hotkey="Enter"]').element, "Enter");
     await flushPromises();
     expect(wrapper.emitted("select")).toEqual([["server://current.kif"]]);
+  });
+
+  it("switches the destination and offers overwriting the open server record", async () => {
+    const wrapper = mountDialog({
+      title: t.saveRecordFile,
+      server: false,
+      destinations: ["device", "server", "serverOverwrite"],
+      defaultPath: "local.kif",
+      serverPath: "server://games/current.kif",
+      overwritePath: "server://games/current.kif",
+    });
+    expect(wrapper.text()).toContain(t.thisDevice);
+    expect(wrapper.text()).toContain(t.serverOverwrite);
+    expect(wrapper.find("fieldset").exists()).toBe(false);
+    expect(wrapper.find(".destination").exists()).toBe(false);
+    expect(wrapper.get('[type="submit"]').text()).toBe(t.download);
+    await wrapper.get(".save-name input").setValue("edited");
+    await wrapper.get("select").setValue(".jkf");
+
+    const selectDestination = async (value: string) => {
+      const radio = wrapper
+        .findAll('input[type="radio"]')
+        .find((input) => (input.element as HTMLInputElement).value === value)!;
+      await radio.setValue(true);
+    };
+
+    await selectDestination("server");
+    expect(wrapper.find("fieldset").exists()).toBe(true);
+    expect(wrapper.get(".save-name input").element).toHaveProperty("value", "edited");
+    expect(wrapper.get("select").element).toHaveProperty("value", ".jkf");
+    expect(wrapper.find(".destination").exists()).toBe(false);
+    expect(wrapper.get('[type="submit"]').text()).toBe(t.saveToServer);
+
+    await selectDestination("serverOverwrite");
+    expect(wrapper.find("fieldset").exists()).toBe(false);
+    expect(wrapper.find(".save-name input").exists()).toBe(false);
+    expect(wrapper.get(".destination").text()).toBe("server://games/current.kif");
+    expect(wrapper.get('[type="submit"]').text()).toBe(t.saveOverwrite);
+
+    await wrapper.get("form").trigger("submit");
+    expect(wrapper.emitted("overwrite")).toEqual([[]]);
+    expect(wrapper.emitted("select")).toBeUndefined();
+  });
+
+  it("starts on the overwrite destination when requested", async () => {
+    const wrapper = mountDialog({
+      title: t.saveRecordFile,
+      server: false,
+      initialDestination: "serverOverwrite",
+      destinations: ["device", "server", "serverOverwrite"],
+      defaultPath: "local.kif",
+      serverPath: "server://games/current.kif",
+      overwritePath: "server://games/current.kif",
+    });
+    expect(wrapper.get(".destination").text()).toBe("server://games/current.kif");
+    expect(wrapper.get('[type="submit"]').text()).toBe(t.saveOverwrite);
+    const selected = wrapper.get('input[type="radio"]:checked').element;
+    expect(selected).toHaveProperty("value", "serverOverwrite");
+    expect(document.activeElement).toBe(selected);
+    await wrapper.get("form").trigger("submit");
+    expect(wrapper.emitted("overwrite")).toEqual([[]]);
+  });
+
+  it("offers only the server destinations on a server-only save", async () => {
+    const wrapper = mountDialog({
+      title: t.saveRecordFile,
+      server: true,
+      destinations: ["server", "serverOverwrite"],
+      defaultPath: "server://games/current.kif",
+      overwritePath: "server://games/current.kif",
+    });
+    expect(wrapper.text()).toContain(t.server);
+    expect(wrapper.text()).toContain(t.serverOverwrite);
+    expect(wrapper.text()).not.toContain(t.thisDevice);
+    expect(wrapper.find(".destination").exists()).toBe(false);
+    expect(wrapper.get('[type="submit"]').text()).toBe(t.saveToServer);
+
+    const radio = wrapper
+      .findAll('input[type="radio"]')
+      .find((input) => (input.element as HTMLInputElement).value === "serverOverwrite")!;
+    await radio.setValue(true);
+    expect(wrapper.get(".destination").text()).toBe("server://games/current.kif");
+    expect(wrapper.find(".save-name input").exists()).toBe(false);
+    expect(wrapper.get('[type="submit"]').text()).toBe(t.saveOverwrite);
+    await wrapper.get("form").trigger("submit");
+    expect(wrapper.emitted("overwrite")).toEqual([[]]);
   });
 
   it("allows file input and asynchronous confirmation while a save holds the busy state", async () => {
@@ -146,7 +232,8 @@ describe("file save dialog", () => {
       template: `<BusyMessage v-if="busy.isBusy" />
         <ConfirmDialog v-if="confirmation.message" />
         <FileSaveDialog v-if="files.options" :key="files.id" :options="files.options"
-          @select="files.finish($event)" @cancel="files.finish()" />`,
+          @select="files.finish($event)" @cancel="files.finish()"
+          @overwrite="files.finishOverwrite()" />`,
     });
     const wrapper = mount(host, { attachTo: document.body });
     wrappers.push(wrapper);
@@ -158,7 +245,10 @@ describe("file save dialog", () => {
       expect(wrapper.findAll("dialog")).toHaveLength(2);
       expect(document.activeElement).toBe(wrapper.get(".save-name input").element);
       await wrapper.getComponent(FileSaveDialog).get("form").trigger("submit");
-      await expect(selection).resolves.toBe("server://games/current.kif");
+      await expect(selection).resolves.toEqual({
+        type: "save",
+        path: "server://games/current.kif",
+      });
       expect(wrapper.findComponent(FileSaveDialog).exists()).toBe(false);
       const confirmed = useConfirmationStore().ask("Overwrite?");
       await flushPromises();

@@ -271,12 +271,13 @@ export const webAPI: Bridge = {
   },
   async showSaveRecordDialog(defaultPath: string): Promise<string> {
     const server = defaultPath.startsWith("server://");
-    return useFileSaveStore().show({
+    const selection = await useFileSaveStore().show({
       title: server ? t.saveToServer : t.saveAs,
       defaultPath,
       server,
       extensions: getStandardRecordFileFormats(),
     });
+    return selection?.type === "save" ? selection.path : "";
   },
   async openRecord(uri: string): Promise<Uint8Array> {
     if (uri.startsWith("server://")) {
@@ -416,12 +417,13 @@ export const webAPI: Bridge = {
     }
     const extension = BOOK_UPLOAD_EXTENSIONS.find((ext) => defaultPath.toLowerCase().endsWith(ext));
     if (!extension) throw new Error(t.serverInvalidDestination);
-    return useFileSaveStore().show({
+    const selection = await useFileSaveStore().show({
       title: t.saveToServer,
       defaultPath,
       server: true,
       extensions: [extension],
     });
+    return selection?.type === "save" ? selection.path : "";
   },
   async openBook(path: string, options: string, sessionId?: string): Promise<BookLoadingMode> {
     if (!path.startsWith("server://")) {

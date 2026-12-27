@@ -170,14 +170,14 @@ const onClose = () => {
 };
 
 const exportEngine = async (stat: DBEngineStats) => {
-  const path = await useFileSaveStore().show({
+  const selection = await useFileSaveStore().show({
     title: t.analysisDBExport,
     defaultPath: `${stat.name}.db`,
     server: true,
     extensions: [".db"],
   });
-  if (!path) return;
-  const name = path.slice("server://".length);
+  if (selection?.type !== "save") return;
+  const name = selection.path.slice("server://".length);
 
   useBusyState().retain();
   try {

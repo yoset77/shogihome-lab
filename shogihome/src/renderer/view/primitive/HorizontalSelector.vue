@@ -95,7 +95,10 @@ const scrollToSelected = () => {
     root.value.scrollLeft += item.right - viewport.right;
   }
 };
-defineExpose({ setValue, getValue, scrollToSelected });
+const focusSelected = () => {
+  container.value?.querySelector<HTMLInputElement>("input:checked")?.focus();
+};
+defineExpose({ setValue, getValue, scrollToSelected, focusSelected });
 </script>
 
 <style scoped>

@@ -101,6 +101,7 @@
       :options="fileSave.options"
       @select="fileSave.finish($event)"
       @cancel="fileSave.finish()"
+      @overwrite="fileSave.finishOverwrite()"
     />
     <!-- PCブラウザの場合のみライセンスへの遷移が無いので、画面の隅にボタンを表示する。 -->
     <button v-if="!isMobileWebApp()" class="copyright" @click="openCopyright">&copy;</button>
