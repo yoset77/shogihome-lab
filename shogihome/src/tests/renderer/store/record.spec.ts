@@ -73,6 +73,52 @@ describe("store/record", () => {
     expect(recordManager.unsaved).toBeFalsy();
   });
 
+  it("records search info only for the current position", () => {
+    const recordManager = new RecordManager();
+    const initialUsi = recordManager.record.usi;
+    const onUpdateCustomData = vi.fn();
+    recordManager.on("updateCustomData", onUpdateCustomData);
+
+    recordManager.updateSearchInfo(SearchInfoSenderType.RESEARCHER, {
+      usi: initialUsi,
+      depth: 10,
+      score: 42,
+    });
+    expect(recordManager.record.current.customData).toEqual({
+      researchInfo: { usi: initialUsi, depth: 10, score: 42 },
+    });
+    expect(onUpdateCustomData).toHaveBeenCalledOnce();
+
+    recordManager.appendMove({ move: recordManager.record.position.createMoveByUSI("7g7f")! });
+    const currentUsi = recordManager.record.usi;
+    expect(currentUsi).not.toBe(initialUsi);
+    onUpdateCustomData.mockClear();
+
+    recordManager.updateSearchInfo(SearchInfoSenderType.RESEARCHER, {
+      usi: initialUsi,
+      depth: 20,
+      score: 300,
+    });
+    expect(recordManager.record.current.customData).toBeUndefined();
+    expect(onUpdateCustomData).not.toHaveBeenCalled();
+
+    recordManager.updateSearchInfo(SearchInfoSenderType.RESEARCHER, {
+      usi: currentUsi,
+      depth: 12,
+      score: 120,
+    });
+    expect(onUpdateCustomData).toHaveBeenCalledOnce();
+    recordManager.updateSearchInfo(SearchInfoSenderType.RESEARCHER, {
+      usi: initialUsi,
+      depth: 30,
+      score: 400,
+    });
+    expect(recordManager.record.current.customData).toEqual({
+      researchInfo: { usi: currentUsi, depth: 12, score: 120 },
+    });
+    expect(onUpdateCustomData).toHaveBeenCalledOnce();
+  });
+
   it("reset", () => {
     const recordManager = new RecordManager();
     recordManager.appendMove({ move: specialMove(SpecialMoveType.RESIGN) });
