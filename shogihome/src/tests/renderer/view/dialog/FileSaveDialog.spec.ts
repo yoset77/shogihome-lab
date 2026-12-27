@@ -130,7 +130,8 @@ describe("file save dialog", () => {
     expect(wrapper.findComponent(ServerDirectoryPickerDialog).exists()).toBe(false);
     expect(wrapper.get("fieldset input").element).toHaveProperty("value", "");
     expect(wrapper.emitted("select")).toBeUndefined();
-    press(wrapper.get('[data-hotkey="Enter"]').element, "Enter");
+    (document.activeElement as HTMLElement | null)?.blur();
+    press(document.body, "Enter");
     await flushPromises();
     expect(wrapper.emitted("select")).toEqual([["server://current.kif"]]);
   });
@@ -194,6 +195,46 @@ describe("file save dialog", () => {
     expect(document.activeElement).toBe(selected);
     await wrapper.get("form").trigger("submit");
     expect(wrapper.emitted("overwrite")).toEqual([[]]);
+  });
+
+  it("cancels instead of overwriting when Enter is pressed on the focused cancel button", () => {
+    const wrapper = mountDialog({
+      title: t.saveRecordFile,
+      server: false,
+      initialDestination: "serverOverwrite",
+      destinations: ["device", "server", "serverOverwrite"],
+      defaultPath: "local.kif",
+      serverPath: "server://games/current.kif",
+      overwritePath: "server://games/current.kif",
+    });
+    const cancel = wrapper.get<HTMLButtonElement>('[data-hotkey="Escape"]').element;
+    cancel.focus();
+
+    press(cancel, "Enter");
+
+    expect(wrapper.emitted("cancel")).toEqual([[]]);
+    expect(wrapper.emitted("overwrite")).toBeUndefined();
+  });
+
+  it("accepts Enter from the selected radio and the focused submit button once", async () => {
+    const wrapper = mountDialog({
+      title: t.saveRecordFile,
+      server: false,
+      initialDestination: "serverOverwrite",
+      destinations: ["device", "server", "serverOverwrite"],
+      defaultPath: "local.kif",
+      serverPath: "server://games/current.kif",
+      overwritePath: "server://games/current.kif",
+    });
+    const radio = wrapper.get<HTMLInputElement>('input[type="radio"]:checked').element;
+    radio.focus();
+    press(radio, "Enter");
+    expect(wrapper.emitted("overwrite")).toEqual([[]]);
+
+    const submit = wrapper.get<HTMLButtonElement>('[type="submit"]').element;
+    submit.focus();
+    press(submit, "Enter");
+    expect(wrapper.emitted("overwrite")).toEqual([[], []]);
   });
 
   it("offers only the server destinations on a server-only save", async () => {

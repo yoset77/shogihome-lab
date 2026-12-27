@@ -270,7 +270,7 @@ import {
   shallowRef,
   watch,
 } from "vue";
-import { install, uninstall } from "@github/hotkey";
+import { installHotKeyElement, uninstallHotKeyElement } from "@/renderer/devices/hotkey";
 import { t } from "@/common/i18n";
 import { BoardLayoutType } from "@/common/settings/layout";
 import { TextDecodingRule, getPieceImageURLTemplate } from "@/common/settings/app";
@@ -516,7 +516,7 @@ function setPreviewControls(controls: unknown) {
   if (controls === previewControls) return;
   previewControls = controls;
   for (const element of controls.querySelectorAll<HTMLElement>("[data-hotkey]")) {
-    install(element);
+    installHotKeyElement(element);
     installedHotKeyElements.push(element);
   }
   controls.querySelector<HTMLElement>("[autofocus]")?.focus();
@@ -601,7 +601,7 @@ onBeforeUnmount(() => {
   cancelled = true;
   resizeObserver?.disconnect();
   for (const element of installedHotKeyElements) {
-    uninstall(element);
+    uninstallHotKeyElement(element);
   }
   window.removeEventListener("resize", updateSize);
 });

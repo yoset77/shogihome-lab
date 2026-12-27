@@ -1,14 +1,57 @@
 import { install, uninstall } from "@github/hotkey";
 
+const enterActionListeners = new WeakMap<HTMLElement, EventListener>();
+const enterActivatedSelector = [
+  "button",
+  "summary",
+  "a[href]",
+  'input[type="submit"]',
+  'input[type="reset"]',
+  'input[type="button"]',
+  'input[type="image"]',
+].join(",");
+
+function isEnterActivatedElement(element: Element | null): element is HTMLElement {
+  return element instanceof HTMLElement && element.matches(enterActivatedSelector);
+}
+
+function prioritizeFocusedEnterHandler(event: Event) {
+  const path = (event as CustomEvent<{ path?: unknown }>).detail?.path;
+  if (!Array.isArray(path) || path.length !== 1 || path[0] !== "Enter") return;
+  const focused = document.activeElement;
+  if (!isEnterActivatedElement(focused)) return;
+  // Cancel the hotkey click and apply the focused control's native Enter action once.
+  event.preventDefault();
+  focused.click();
+}
+
+export function installHotKeyElement(target: HTMLElement) {
+  if (!enterActionListeners.has(target)) {
+    const listener = (event: Event) => prioritizeFocusedEnterHandler(event);
+    enterActionListeners.set(target, listener);
+    target.addEventListener("hotkey-fire", listener);
+  }
+  install(target);
+}
+
+export function uninstallHotKeyElement(target: HTMLElement) {
+  const listener = enterActionListeners.get(target);
+  if (listener) {
+    target.removeEventListener("hotkey-fire", listener);
+    enterActionListeners.delete(target);
+  }
+  uninstall(target);
+}
+
 function installHotKey(elem: HTMLElement) {
-  for (const target of elem.querySelectorAll("[data-hotkey]")) {
-    install(target as HTMLElement);
+  for (const target of elem.querySelectorAll<HTMLElement>("[data-hotkey]")) {
+    installHotKeyElement(target);
   }
 }
 
 function uninstallHotKey(elem: HTMLElement) {
-  for (const target of elem.querySelectorAll("[data-hotkey]")) {
-    uninstall(target as HTMLElement);
+  for (const target of elem.querySelectorAll<HTMLElement>("[data-hotkey]")) {
+    uninstallHotKeyElement(target);
   }
 }
 

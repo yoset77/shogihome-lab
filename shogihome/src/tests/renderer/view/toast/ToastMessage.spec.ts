@@ -3,6 +3,7 @@ import { nextTick } from "vue";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import ToastMessage from "@/renderer/view/toast/ToastMessage.vue";
 import { useToastStore } from "@/renderer/store/toast";
+import { installHotKeyElement, uninstallHotKeyElement } from "@/renderer/devices/hotkey";
 
 const originalUrl = window.location.href;
 
@@ -60,6 +61,45 @@ describe("ToastMessage", () => {
     expect(querySelectorAll).not.toHaveBeenCalled();
     unrelatedElement.remove();
     wrapper.unmount();
+  });
+
+  it("dismisses on Enter without triggering a dialog Enter hotkey", async () => {
+    const dialog = document.createElement("dialog");
+    dialog.setAttribute("open", "");
+    const save = document.createElement("button");
+    save.type = "button";
+    save.dataset.hotkey = "Enter";
+    const saveClick = vi.fn();
+    save.addEventListener("click", saveClick);
+    dialog.append(save);
+    document.body.append(dialog);
+    installHotKeyElement(save);
+    try {
+      useToastStore().success("Saved");
+      const wrapper = mount(ToastMessage, {
+        attachTo: document.body,
+        global: {
+          stubs: { Icon: true },
+        },
+      });
+      await nextTick();
+      const toast = dialog.querySelector<HTMLElement>(".toast")!;
+      const event = new KeyboardEvent("keydown", {
+        key: "Enter",
+        bubbles: true,
+        cancelable: true,
+      });
+
+      toast.dispatchEvent(event);
+      await nextTick();
+
+      expect(event.defaultPrevented).toBe(true);
+      expect(useToastStore().toasts).toHaveLength(0);
+      expect(saveClick).not.toHaveBeenCalled();
+      wrapper.unmount();
+    } finally {
+      uninstallHotKeyElement(save);
+    }
   });
 
   it("teleports toasts into an open dialog top layer", async () => {

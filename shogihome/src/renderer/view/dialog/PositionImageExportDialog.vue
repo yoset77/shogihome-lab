@@ -135,7 +135,7 @@
         <Icon :icon="IconType.SAVE" />
         <span>PNG</span>
       </button>
-      <button data-hotkey="Enter" @click="saveAsJPEG">
+      <button @click="saveAsJPEG">
         <Icon :icon="IconType.SAVE" />
         <span>JPEG</span>
       </button>

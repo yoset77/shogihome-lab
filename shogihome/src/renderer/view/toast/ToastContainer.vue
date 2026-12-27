@@ -13,7 +13,7 @@
         :role="toast.type === 'warning' || toast.type === 'error' ? 'alert' : 'status'"
         tabindex="0"
         @click="store.dismiss(toast.id)"
-        @keydown.enter="store.dismiss(toast.id)"
+        @keydown.enter.prevent="store.dismiss(toast.id)"
         @keydown.space.prevent="store.dismiss(toast.id)"
       >
         <Icon :icon="iconFor(toast.type)" />
