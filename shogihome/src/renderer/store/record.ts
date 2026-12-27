@@ -742,8 +742,8 @@ export class RecordManager {
     this._unsaved = true;
   }
 
-  updateSearchInfo(type: SearchInfoSenderType, searchInfo: SearchInfo): void {
-    if (this.analysisLocked) return;
+  updateSearchInfo(type: SearchInfoSenderType, searchInfo: SearchInfo & { usi: string }): void {
+    if (this.analysisLocked || searchInfo.usi !== this._record.usi) return;
     const data = (this.record.current.customData || {}) as RecordCustomData;
     switch (type) {
       case SearchInfoSenderType.PLAYER:
