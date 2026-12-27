@@ -723,6 +723,10 @@ export const en: Texts = {
   noKifuFoundCheckKifuDir: "No kifu found. Please check if KIFU_DIR is configured correctly.",
 
   saveToServer: "Save to Server",
+  saveRecordFile: "Save Record",
+  serverOverwrite: "Server (overwrite)",
+  thisDevice: "This device",
+  download: "Download",
   upload: "Upload",
   uploadDestination: "Upload destination",
   uploadFileName: "Save name",

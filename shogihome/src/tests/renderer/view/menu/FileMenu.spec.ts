@@ -46,8 +46,8 @@ const store = reactive({
   saveRecord: vi.fn(),
   record: new Record(),
   isServerSideKifuEnabled: true,
-  serverKifuPath: "games/current.jkf",
-  recordFilePath: undefined,
+  serverKifuPath: "games/current.jkf" as string | undefined,
+  recordFilePath: undefined as string | undefined,
 });
 const mountMenu = () => shallowMount(FileMenu);
 const findStopButton = (wrapper: ReturnType<typeof mountMenu>) =>
@@ -71,6 +71,9 @@ describe("FileMenu mate search", () => {
     pwaUpdate.available = false;
     pwaUpdate.show.mockReset();
     isMobileWebApp.mockReturnValue(true);
+    store.isServerSideKifuEnabled = true;
+    store.serverKifuPath = "games/current.jkf";
+    store.recordFilePath = undefined;
     useStore.mockReturnValue(store);
   });
 
@@ -174,14 +177,23 @@ describe("FileMenu mate search", () => {
 
   it("closes the menu before waiting for a server destination and saves only on confirmation", async () => {
     const wrapper = mountMenu();
+    const labels = wrapper.findAll("button").map((button) => button.text());
+    expect(labels).toContain(t.saveRecordFile);
+    expect(labels).not.toContain(t.saveOverwrite);
+    expect(labels).not.toContain(t.saveToServer);
     await wrapper
       .findAll("button")
-      .find((button) => button.text() === t.saveToServer)!
+      .find((button) => button.text() === t.saveRecordFile)!
       .trigger("click");
     expect(wrapper.emitted("close")).toHaveLength(1);
     expect(useFileSaveStore().options).toMatchObject({
+      title: t.saveRecordFile,
       defaultPath: "games/current.jkf",
       server: true,
+      initialDestination: "serverOverwrite",
+      destinations: ["server", "serverOverwrite"],
+      serverPath: "games/current.jkf",
+      overwritePath: "server://games/current.jkf",
     });
     expect(store.saveRecord).not.toHaveBeenCalled();
     useFileSaveStore().finish("server://finals/other.kif");
@@ -189,15 +201,30 @@ describe("FileMenu mate search", () => {
     expect(store.saveRecord).toHaveBeenCalledWith({ path: "server://finals/other.kif" });
   });
 
-  it("does not save when the server destination dialog is cancelled", async () => {
+  it("does not save when the save dialog is cancelled", async () => {
     const wrapper = mountMenu();
     await wrapper
       .findAll("button")
-      .find((button) => button.text() === t.saveToServer)!
+      .find((button) => button.text() === t.saveRecordFile)!
       .trigger("click");
     useFileSaveStore().finish();
     await flushPromises();
     expect(store.saveRecord).not.toHaveBeenCalled();
+  });
+
+  it("overwrites the open server record from the save dialog", async () => {
+    const wrapper = mountMenu();
+    await wrapper
+      .findAll("button")
+      .find((button) => button.text() === t.saveRecordFile)!
+      .trigger("click");
+    expect(wrapper.emitted("close")).toHaveLength(1);
+    useFileSaveStore().finishOverwrite();
+    await flushPromises();
+    expect(store.saveRecord).toHaveBeenCalledWith({
+      path: "server://games/current.jkf",
+      overwrite: true,
+    });
   });
 
   it("reopens the update notice from the menu without applying it", async () => {
@@ -219,18 +246,66 @@ describe("FileMenu mate search", () => {
     ).toBe(false);
   });
 
-  it("requests only a file name for a local download", async () => {
+  it("defaults to overwriting the open server record on PC", async () => {
     isMobileWebApp.mockReturnValue(false);
     const wrapper = mountMenu();
     await wrapper
       .findAll("button")
-      .find((button) => button.text() === t.saveAs)!
+      .find((button) => button.text() === t.saveRecordFile)!
       .trigger("click");
     expect(wrapper.emitted("close")).toHaveLength(1);
-    expect(useFileSaveStore().options?.server).toBe(false);
+    expect(useFileSaveStore().options).toMatchObject({
+      title: t.saveRecordFile,
+      defaultPath: "games/current.jkf",
+      server: false,
+      initialDestination: "serverOverwrite",
+      destinations: ["device", "server", "serverOverwrite"],
+      serverPath: "games/current.jkf",
+      overwritePath: "server://games/current.jkf",
+    });
     expect(store.saveRecord).not.toHaveBeenCalled();
     useFileSaveStore().finish("download.jkf");
     await flushPromises();
     expect(store.saveRecord).toHaveBeenCalledWith({ path: "download.jkf" });
+  });
+
+  it("keeps the existing file name for local and server saves on PC", async () => {
+    isMobileWebApp.mockReturnValue(false);
+    store.serverKifuPath = undefined;
+    store.recordFilePath = "/home/user/local.jkf";
+    const wrapper = mountMenu();
+    await wrapper
+      .findAll("button")
+      .find((button) => button.text() === t.saveRecordFile)!
+      .trigger("click");
+    expect(wrapper.emitted("close")).toHaveLength(1);
+    expect(useFileSaveStore().options).toMatchObject({
+      title: t.saveRecordFile,
+      defaultPath: "local.jkf",
+      server: false,
+      initialDestination: "device",
+      destinations: ["device", "server"],
+      serverPath: "local.jkf",
+    });
+    expect(useFileSaveStore().options?.overwritePath).toBeUndefined();
+    useFileSaveStore().finish("local.jkf");
+    await flushPromises();
+    expect(store.saveRecord).toHaveBeenCalledWith({ path: "local.jkf" });
+  });
+
+  it("generates a default name for both destinations on a new record", async () => {
+    isMobileWebApp.mockReturnValue(false);
+    store.serverKifuPath = undefined;
+    store.recordFilePath = undefined;
+    const wrapper = mountMenu();
+    await wrapper
+      .findAll("button")
+      .find((button) => button.text() === t.saveRecordFile)!
+      .trigger("click");
+    const options = useFileSaveStore().options!;
+    expect(options.defaultPath).toMatch(/\.kif$/);
+    expect(options.serverPath).toBe(options.defaultPath);
+    expect(options.destinations).toEqual(["device", "server"]);
+    expect(options.initialDestination).toBe("device");
   });
 });

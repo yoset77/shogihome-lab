@@ -111,22 +111,13 @@
           <Icon :icon="IconType.FILE" />
           <div class="label">{{ t.serverFileManagementShort }}</div>
         </button>
-        <button v-if="store.serverKifuPath" :disabled="!states.save" @click="onSave">
-          <Icon :icon="IconType.SAVE" />
-          <div class="label">{{ t.saveOverwrite }}</div>
-        </button>
         <button
-          v-if="store.isServerSideKifuEnabled"
+          v-if="!isMobileWebApp() || store.isServerSideKifuEnabled"
           :disabled="!states.save"
-          @click="onSaveToServer"
+          @click="onSave"
         >
           <Icon :icon="IconType.SAVE_AS" />
-          <div class="label">{{ t.saveToServer }}</div>
-        </button>
-
-        <button v-if="!isMobileWebApp()" :disabled="!states.saveAs" @click="onSaveLocal">
-          <Icon :icon="IconType.SAVE_AS" />
-          <div class="label">{{ t.saveAs }}</div>
+          <div class="label">{{ t.saveRecordFile }}</div>
         </button>
         <button :disabled="!states.history" @click="onHistory">
           <Icon :icon="IconType.HISTORY" />
@@ -260,7 +251,7 @@ import { resolveLanEngine } from "@/renderer/helpers/engine";
 import { useLanStore } from "@/renderer/store/lan";
 import { generateRecordFileName } from "@/renderer/helpers/path";
 import { getStandardRecordFileFormats } from "@/common/file/record";
-import { useFileSaveStore } from "@/renderer/store/fileSave";
+import { useFileSaveStore, type FileSaveDestination } from "@/renderer/store/fileSave";
 import { FileQuickAction } from "@/common/settings/app";
 import { isFileQuickActionEnabled, runFileQuickAction } from "@/renderer/helpers/fileQuickAction";
 import { usePwaUpdateStore } from "@/renderer/store/pwa";
@@ -391,42 +382,46 @@ const onManageFiles = () => {
   store.showServerFileManagementDialog();
   emit("close");
 };
-const onSave = () => {
-  store.saveRecord({ overwrite: true });
-  emit("close");
-};
-const onSaveToServer = async () => {
-  const defaultName =
-    store.serverKifuPath ||
-    (store.recordFilePath ? store.recordFilePath.split(/[\\/]/).pop() : undefined) ||
-    generateRecordFileName(store.record, {
-      template: appSettings.recordFileNameTemplate,
-      extension: appSettings.defaultRecordFileFormat,
-    });
-  const selection = useFileSaveStore().show({
-    title: t.saveToServer,
-    defaultPath: defaultName,
-    server: true,
-    extensions: getStandardRecordFileFormats(),
-  });
-  emit("close");
-  const path = await selection;
-  if (path) await store.saveRecord({ path });
-};
-const onSaveLocal = async () => {
-  const defaultName = generateRecordFileName(store.record, {
+const onSave = async () => {
+  const mobile = isMobileWebApp();
+  const currentServerPath = store.isServerSideKifuEnabled
+    ? store.serverKifuPath || undefined
+    : undefined;
+  const destinations: FileSaveDestination[] = mobile
+    ? ["server"]
+    : store.isServerSideKifuEnabled
+      ? ["device", "server"]
+      : ["device"];
+  if (currentServerPath && destinations.includes("server")) {
+    destinations.push("serverOverwrite");
+  }
+  const generatedName = generateRecordFileName(store.record, {
     template: appSettings.recordFileNameTemplate,
     extension: appSettings.defaultRecordFileFormat,
   });
+  // Prefer the current record file name for every destination, including local saves.
+  const defaultPath =
+    currentServerPath ||
+    (store.recordFilePath ? store.recordFilePath.split(/[\\/]/).pop() : undefined) ||
+    generatedName;
+  const overwritePath = currentServerPath ? `server://${currentServerPath}` : undefined;
   const selection = useFileSaveStore().show({
-    title: t.saveAs,
-    defaultPath: defaultName,
-    server: false,
+    title: t.saveRecordFile,
+    defaultPath,
+    initialDestination: currentServerPath ? "serverOverwrite" : mobile ? "server" : "device",
+    server: mobile,
+    destinations,
+    serverPath: destinations.includes("server") ? defaultPath : undefined,
+    overwritePath,
     extensions: getStandardRecordFileFormats(),
   });
   emit("close");
-  const path = await selection;
-  if (path) await store.saveRecord({ path });
+  const result = await selection;
+  if (result?.type === "overwrite" && overwritePath) {
+    await store.saveRecord({ path: overwritePath, overwrite: true });
+  } else if (result?.type === "save") {
+    await store.saveRecord({ path: result.path });
+  }
 };
 const onHistory = () => {
   runFileQuickAction(FileQuickAction.HISTORY, store);
@@ -530,7 +525,6 @@ const states = computed(() => {
     newFile: store.appState === AppState.NORMAL,
     open: isFileQuickActionEnabled(FileQuickAction.OPEN, store),
     save: store.appState === AppState.NORMAL,
-    saveAs: store.appState === AppState.NORMAL,
     history: isFileQuickActionEnabled(FileQuickAction.HISTORY, store),
     loadRemoteFile: store.appState === AppState.NORMAL,
     share: store.appState === AppState.NORMAL,

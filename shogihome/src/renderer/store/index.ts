@@ -2218,7 +2218,13 @@ class Store {
       if (!path) {
         return;
       }
-      if (!(await this.saveRecordByPath(path, { detectGarbled: true }))) return;
+      if (
+        !(await this.saveRecordByPath(path, {
+          detectGarbled: true,
+          overwriteCurrent: options?.overwrite === true,
+        }))
+      )
+        return;
       useToastStore().success(t.recordDataWasSaved);
       const actualPath = path.startsWith("server://") ? path.substring(9) : path;
       const fileFormat = detectRecordFileFormatByPath(actualPath) as RecordFileFormat;
@@ -2251,7 +2257,10 @@ class Store {
     }
   }
 
-  private async saveRecordByPath(path: string, opt?: { detectGarbled: boolean }): Promise<boolean> {
+  private async saveRecordByPath(
+    path: string,
+    opt?: { detectGarbled: boolean; overwriteCurrent?: boolean },
+  ): Promise<boolean> {
     const appSettings = useAppSettings();
     const savedRoot = this.recordManager.record.first;
     const result = this.recordManager.exportRecordAsBuffer(path, {
@@ -2270,7 +2279,7 @@ class Store {
         const canonicalPath = await api.saveServerKifu(
           relPath,
           result.data,
-          this.recordManager.serverKifuPath === relPath,
+          opt?.overwriteCurrent === true && this.recordManager.serverKifuPath === relPath,
         );
         if (!canonicalPath) return false;
         savedPath = "server://" + canonicalPath;

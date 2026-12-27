@@ -715,6 +715,10 @@ export const ja: Texts = {
   noKifuFoundCheckKifuDir:
     "棋譜が見つかりませんでした。KIFU_DIR が設定されているか確認してください。",
   saveToServer: "サーバーに保存",
+  saveRecordFile: "棋譜を保存",
+  serverOverwrite: "サーバー（上書き保存）",
+  thisDevice: "このデバイス",
+  download: "ダウンロード",
   upload: "アップロード",
   uploadDestination: "アップロード先",
   uploadFileName: "保存名",
