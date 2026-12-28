@@ -30,6 +30,7 @@ Tauri shell は GUI システム依存を通常の backend test から切り離�
 - 設定保存は controller の操作 lock 内で現在値の解決・検証・書込を完結させます。既存のカスタム値を別項目の編集で暗黙に置き換えません。
 - 接続表示はフォーム用の型変換ではなく Server の生の設定値から解決し、実際の待受・Origin policy と一致させます。
 - 初回移行と未完了移行の再開は service 起動前に処理します。未完了の移行中は起動を拒否し、既存データの上書き移行は提供しません。
+- データ移行の `.env` マージは新版テンプレートの構造を保ち、旧版に存在するキーの有効／コメントアウト状態と有効なキーの値を引き継ぎます。新版で追加されたキーはテンプレートの状態を維持し、テンプレートから削除されたキーは持ち込みません。
 - 通常 Launcher の編集対象は supervision と同じ root に固定します。Standalone editor は service を起動せず、Wrapper と同じ基準で設定 directory と相対 engine path を解決します。
 
 ## Close and Exit Invariants

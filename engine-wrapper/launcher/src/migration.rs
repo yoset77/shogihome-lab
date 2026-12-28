@@ -372,6 +372,99 @@ mod tests {
     }
 
     #[test]
+    fn migration_preserves_gui_settings_from_distributed_templates() {
+        let base = std::env::temp_dir().join(format!("mig-template-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let old = base.join("old");
+        fixture_old(&old);
+        let token = "0123456789abcdef0123456789abcdef";
+        std::fs::write(
+            old.join("shogihome/.env"),
+            format!(
+                "PORT=9000\n\
+                 BIND_ADDRESS=127.0.0.1\n\
+                 ENGINE_CONNECTION_PROTECTION_TIMEOUT=120\n\
+                 REMOTE_ENGINE_PORT=5090\n\
+                 ALLOWED_ORIGINS=https://shogi.example.test\n\
+                 DISABLE_AUTO_ALLOWED_ORIGINS=true\n\
+                 TRUST_PROXY=true\n\
+                 WRAPPER_ACCESS_TOKEN={token}\n\
+                 ALLOWED_FETCH_DOMAINS=sunfish-shogi.github.io\n\
+                 KIFU_DIR=\"C:/Shogi #1/kifu\"\n\
+                 KIFU_DIR_USE_POLLING=true\n\
+                 ANALYSIS_DB_MIN_DEPTH=15\n\
+                 ONTHEFLY_THRESHOLD_MB=32\n\
+                 SBK_ONTHEFLY_THRESHOLD_MB=24\n\
+                 KIFU_UPLOAD_MAX_MB=25\n\
+                 BOOK_UPLOAD_MAX_MB=333\n"
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            old.join("engine-wrapper/.env"),
+            format!(
+                "LISTEN_PORT=5090\n\
+                 BIND_ADDRESS=127.0.0.1\n\
+                 WRAPPER_ACCESS_TOKEN={token}\n\
+                 ENGINE_HIGH_QOS=true\n"
+            ),
+        )
+        .unwrap();
+
+        let dest = MigrationPaths::new(&base.join("new"));
+        std::fs::create_dir_all(dest.server_env.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(dest.wrapper_env.parent().unwrap()).unwrap();
+        let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+        std::fs::copy(
+            manifest.join("../../shogihome/.env.example"),
+            &dest.server_env,
+        )
+        .unwrap();
+        std::fs::copy(manifest.join("../.env.example"), &dest.wrapper_env).unwrap();
+
+        execute_migration(&plan_migration(&old), &dest).unwrap();
+
+        let env_paths = crate::settings::EnvPaths::new(
+            dest.server_env.parent().unwrap(),
+            dest.wrapper_env.parent().unwrap(),
+        );
+        let (values, mismatches) = crate::settings::load_settings(&env_paths);
+        assert!(mismatches.is_empty(), "{mismatches:?}");
+        use crate::settings::SettingValue::{Bool, Text};
+        let expected = [
+            ("PORT", Text("9000".into())),
+            ("BIND_ADDRESS", Text("127.0.0.1".into())),
+            ("ENGINE_CONNECTION_PROTECTION_TIMEOUT", Text("120".into())),
+            ("LISTEN_PORT", Text("5090".into())),
+            ("ENGINE_HIGH_QOS", Bool(true)),
+            ("ALLOWED_ORIGINS", Text("https://shogi.example.test".into())),
+            ("DISABLE_AUTO_ALLOWED_ORIGINS", Bool(true)),
+            ("TRUST_PROXY", Bool(true)),
+            ("WRAPPER_ACCESS_TOKEN", Text(token.into())),
+            (
+                "ALLOWED_FETCH_DOMAINS",
+                Text("sunfish-shogi.github.io".into()),
+            ),
+            ("KIFU_DIR", Text("C:/Shogi #1/kifu".into())),
+            ("KIFU_DIR_USE_POLLING", Bool(true)),
+            ("ANALYSIS_DB_MIN_DEPTH", Text("15".into())),
+            ("ONTHEFLY_THRESHOLD_MB", Text("32".into())),
+            ("SBK_ONTHEFLY_THRESHOLD_MB", Text("24".into())),
+            ("KIFU_UPLOAD_MAX_MB", Text("25".into())),
+            ("BOOK_UPLOAD_MAX_MB", Text("333".into())),
+        ];
+        for (id, value) in expected {
+            assert_eq!(values.get(id), Some(&value), "{id}");
+        }
+        let server = std::fs::read_to_string(&dest.server_env).unwrap();
+        assert!(server.lines().any(|line| line == "VISION_ENABLED=true"));
+        assert!(server
+            .lines()
+            .any(|line| line == "# GAME_DETACHED_TTL_MINUTES=30"));
+        std::fs::remove_dir_all(&base).ok();
+    }
+
+    #[test]
     fn empty_old_root_is_an_error() {
         let base = std::env::temp_dir().join(format!("mig3-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);

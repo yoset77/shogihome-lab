@@ -178,22 +178,23 @@ fn wait_output(
 
 /// Merge old server values onto a new template, resolving the old file the
 /// way the server sees it (Node `parseEnv` when a runtime is available).
-/// New-file structure wins; old values overlay matching keys via the shared
-/// formatter so the result reads back identically in Node and the wrapper.
-/// Old-only keys are dropped.
+/// Template structure and keys absent from the old file are kept; keys
+/// present in the old file retain their active/commented state, and active
+/// keys retain their value via the shared formatter so the result reads back
+/// identically in Node and the wrapper. Old-only keys are dropped.
 pub fn merge_server_env(
     old_path: &Path,
     new_path: &Path,
     dest_path: &Path,
     server_program: Option<&Path>,
 ) -> Result<(), LauncherError> {
-    use crate::env_codec::{format_env_value, is_valid_key, strip_export_prefix};
+    use crate::env_codec::{merge_env_content, parse_env, read_env_file};
+    let old_content = read_env_file(old_path)
+        .map_err(|e| LauncherError::io(format!("reading {}", old_path.display()), e))?;
     let old_values: HashMap<String, String> = match server_program {
         Some(program) => load_server_env(old_path, program)?,
         None => {
-            let content = crate::env_codec::read_env_file(old_path)
-                .map_err(|e| LauncherError::io(format!("reading {}", old_path.display()), e))?;
-            if content.is_empty() && !old_path.exists() {
+            if old_content.is_empty() && !old_path.exists() {
                 if new_path != dest_path && new_path.exists() {
                     let bytes = std::fs::read(new_path).map_err(|e| {
                         LauncherError::io(format!("reading {}", new_path.display()), e)
@@ -204,7 +205,7 @@ pub fn merge_server_env(
                 }
                 return Ok(());
             }
-            crate::env_codec::parse_env(&content)
+            parse_env(&old_content)
         }
     };
     if !new_path.exists() {
@@ -215,28 +216,7 @@ pub fn merge_server_env(
     }
     let new_content = std::fs::read_to_string(new_path)
         .map_err(|e| LauncherError::io(format!("reading {}", new_path.display()), e))?;
-    let mut merged = String::new();
-    for line in new_content.split_inclusive('\n') {
-        let stripped = line.trim();
-        if stripped.is_empty() || stripped.starts_with('#') || !stripped.contains('=') {
-            merged.push_str(line);
-            continue;
-        }
-        if let Some(eq) = line.find('=') {
-            let lhs = line[..eq].trim();
-            let body = strip_export_prefix(lhs);
-            let prefix_len = lhs.len() - body.len();
-            let prefix = &lhs[..prefix_len];
-            let key = body.trim();
-            if is_valid_key(key) {
-                if let Some(old) = old_values.get(key) {
-                    merged.push_str(&format!("{prefix}{key}={}\n", format_env_value(key, old)?));
-                    continue;
-                }
-            }
-        }
-        merged.push_str(line);
-    }
+    let merged = merge_env_content(&old_content, &old_values, &new_content)?;
     shogihome_env_file::write_atomic(dest_path, merged.as_bytes())
         .map_err(|e| LauncherError::io(format!("writing {}", dest_path.display()), e))
 }
@@ -292,6 +272,99 @@ mod tests {
         assert_eq!(map.get("EMPTY").map(String::as_str), Some(""));
         assert_eq!(map.get("PLAIN").map(String::as_str), Some("8140"));
         assert!(!map.contains_key("export PLAIN"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn merge_preserves_old_key_state_and_node_parsed_values() {
+        if !node_available() {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("server-env-merge-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let old = dir.join("old.env");
+        let new = dir.join("template.env");
+        let dest = dir.join("dest.env");
+        std::fs::write(
+            &old,
+            "PORT=9000\n\
+             # VISION_ENABLED=true\n\
+             # DISABLE_AUTO_ALLOWED_ORIGINS=true\n\
+             TRUST_PROXY=true\n\
+             KIFU_DIR=\"C:\\temp\\records\"\n\
+             # KIFU_DIR_USE_POLLING=true\n\
+             WRAPPER_ACCESS_TOKEN=\"token#with-space\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            &new,
+            "PORT=8140\n\
+             VISION_ENABLED=true\n\
+             # DISABLE_AUTO_ALLOWED_ORIGINS=true\n\
+             # TRUST_PROXY=false\n\
+             # KIFU_DIR=./records\n\
+             # KIFU_DIR_USE_POLLING=true\n\
+             # WRAPPER_ACCESS_TOKEN=\n",
+        )
+        .unwrap();
+
+        merge_server_env(&old, &new, &dest, Some(Path::new("node"))).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&dest).unwrap(),
+            "PORT=9000\n\
+             # VISION_ENABLED=true\n\
+             # DISABLE_AUTO_ALLOWED_ORIGINS=true\n\
+             TRUST_PROXY=true\n\
+             KIFU_DIR=C:\\temp\\records\n\
+             # KIFU_DIR_USE_POLLING=true\n\
+             WRAPPER_ACCESS_TOKEN='token#with-space'\n"
+        );
+        let values = load_server_env(&dest, Path::new("node")).unwrap();
+        assert_eq!(values.get("PORT").map(String::as_str), Some("9000"));
+        assert_eq!(values.get("TRUST_PROXY").map(String::as_str), Some("true"));
+        assert_eq!(
+            values.get("KIFU_DIR").map(String::as_str),
+            Some("C:\\temp\\records")
+        );
+        assert_eq!(
+            values.get("WRAPPER_ACCESS_TOKEN").map(String::as_str),
+            Some("token#with-space")
+        );
+        assert!(!values.contains_key("VISION_ENABLED"));
+        assert!(!values.contains_key("DISABLE_AUTO_ALLOWED_ORIGINS"));
+        assert!(!values.contains_key("KIFU_DIR_USE_POLLING"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn merge_uses_node_parsed_keys_for_active_state() {
+        if !node_available() {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("server-env-parser-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let old = dir.join("old.env");
+        let new = dir.join("template.env");
+        let dest = dir.join("dest.env");
+        std::fs::write(
+            &old,
+            "# BIND_ADDRESS=0.0.0.0\n\
+             export\tBIND_ADDRESS=127.0.0.1\n\
+             PORT=9000\n",
+        )
+        .unwrap();
+        std::fs::write(&new, "BIND_ADDRESS=0.0.0.0\nPORT=8140\n").unwrap();
+
+        merge_server_env(&old, &new, &dest, Some(Path::new("node"))).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&dest).unwrap(),
+            "# BIND_ADDRESS=0.0.0.0\nPORT=9000\n"
+        );
+        let values = load_server_env(&dest, Path::new("node")).unwrap();
+        assert!(!values.contains_key("BIND_ADDRESS"));
+        assert_eq!(values.get("PORT").map(String::as_str), Some("9000"));
         std::fs::remove_dir_all(&dir).ok();
     }
 
