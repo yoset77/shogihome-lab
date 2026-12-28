@@ -2,24 +2,27 @@
 upstream: https://github.com/sunfish-shogi/shogihome
 
 # Exclusive start and inclusive first-pass cursor, not an integration baseline.
-# Includes PR #1500 through the pinned main containing #1864 (not a PR-number filter).
+# Includes PR #1500 through the pinned main containing #1997 (not a PR-number filter).
 coverage:
   after: e0c7d4bb058f226ab00884115e5d136e1c8b2231
-  through: 5852b06f174e63b67900ee595049962769746df9
+  through: 17b68a3b61a1b8d9b820e47a9a2ff03b29f0ae33
 
 last_review:
-  date: "2026-10-27"
-  lab_sha: 9db54899d2d318d1135776d958205f098305216b
+  date: "2026-12-28"
+  lab_sha: 85d984f2c838799914369357d286fb960b0e544b
   notes:
     - >-
-      #1500のmergeから旧coverage.afterまでの168 PR・直接コミット23件と、
-      旧coverage.through以降の21 PRをfirst-parentで確認。189 PRのGitHub mergeCommitと
-      landed SHAを照合し、既存範囲との間に未調査の隙間はない。未merge PRは対象外。
+      旧coverage.through以降のfirst-parent 109件（PR 106件・直接コミット3件）を
+      5852b06f..17b68a3b61で確認。106 PRのGitHub mergeCommitとlanded SHAは全て一致し、
+      既存範囲との間に未調査の隙間はない。#1993と#1964はclosed（未merge）で範囲外。
+      既存記録済みの#1900・#1919・#1928・#1931・#1946・#1970・#1972は再掲しない。
     - >-
-      Lab mainの固定SHAをdisposable worktreeに展開し、lockfileどおりignore-scriptsで依存を導入。
-      最小再現4件を含む対象14ファイル338テストとUSIベンチマーク1件が成功。
-      Chromiumでは実コンポーネントの限定ハーネスも確認。全体E2E・WebKit・PWA更新の通し試験は未実施。
-      修正の移植は行っていない。
+      Lab main 85d984f2cのコード検査に加え、#1966/#1967と#1988(1)は最小再現で確認
+      （KIF往復で着手ノードのelapsedMs 1234が1000、draw/maxMoves/impassがいずれも持将棋。
+      索引済み1件のディレクトリ消失後の再syncで件数が0になりlastErrorも付かない）。
+      対象既存テストはhistory・kifu_index sync/databaseの61件成功（2件skip）、
+      bookのscore関連1件、storeのsaveRecord関連17件、gameのreadiness失敗2件が成功。
+      全体E2E・Rust contract・実ドライブ消失・実ブラウザー・移植は未実施。
 
 candidates:
   - sources:
@@ -413,17 +416,19 @@ candidates:
   - sources:
       - https://github.com/sunfish-shogi/shogihome/pull/1827
       - https://github.com/sunfish-shogi/shogihome/pull/1853
+      - https://github.com/sunfish-shogi/shogihome/pull/1978
     summary: 既存機能の繁体字・ベトナム語翻訳
     status: candidate
     priority: low
     effort: small-to-medium
-    assessed_lab_sha: 9db54899d2d318d1135776d958205f098305216b
+    assessed_lab_sha: 85d984f2c838799914369357d286fb960b0e544b
     targets:
       - shogihome/src/common/i18n/locales/vi.ts
       - shogihome/src/common/i18n/locales/zh_tw.ts
     evidence: >-
       不要キー削除後のlocaleを再点検。既存キーの未翻訳は残り、#1853の繁体字totalMovesも未反映。
-      同PRの他の変更キーは現行Labに存在しない。上流のAI翻訳方針変更はLabの指示として採用しない。
+      同PRの他の変更キーは現行Labに存在しない。#1978の対象キーもLabに存在しない。
+      上流のAI翻訳方針変更はLabの指示として採用しない。
     next: Labに存在するキーと意味を照合して翻訳を取り込み、上流専用機能のキーは追加しない。
 
   - sources:
@@ -519,9 +524,9 @@ candidates:
       - https://github.com/sunfish-shogi/shogihome/pull/1588
     summary: ダイアログをマウスで移動する機能
     status: optional
-    assessed_lab_sha: 9db54899d2d318d1135776d958205f098305216b
+    assessed_lab_sha: 85d984f2c838799914369357d286fb960b0e544b
     evidence: LabのDialogFrame・メッセージダイアログにドラッグ操作はない。
-    next: 要望があれば追加する。盤操作・テキスト選択・スクロールと競合させず、画面外へ出ないようにする。
+    next: 要望があれば追加する。盤操作・テキスト選択・スクロールと競合させず、画面外へ出ないようにする。上流#1868のdropdown除外も合わせて評価する。
 
   - sources:
       - https://github.com/sunfish-shogi/shogihome/pull/1641
@@ -662,17 +667,6 @@ candidates:
       上流の解析タイマー直前flushとは分けて評価した。Labの解析結果はServerで逐次取り込み、
       stop完了後に確定するため、そのflush処理の移植は不要。
     next: 表示遅延が問題なら局面変更時の短縮を評価し、既存の間引き・session削除・検索世代の保証を維持する。
-
-  - sources:
-      - https://github.com/sunfish-shogi/shogihome/pull/1858
-    summary: 共有依存の小更新
-    status: optional
-    assessed_lab_sha: 9db54899d2d318d1135776d958205f098305216b
-    evidence: >-
-      Vue 3.5.43→3.5.44、jsdom 30.1.2→30.1.3、typescript-eslint 8.71.1→8.71.2等に差がある。
-      #1860/#1861/#1859の対象はLab lockfileで同版以上、tar等の削除済み依存も確認。
-      Vitest 5向けのベンチマーク変更はLabで対応済みで、USIベンチマークが成功した。
-    next: 必要な修正・互換性を確認したうえで通常の依存更新として扱い、上流lockfileをコピーしない。
 
   - sources:
       - https://github.com/sunfish-shogi/shogihome/pull/1703
@@ -864,6 +858,292 @@ candidates:
       停止スイッチを復活。リソースURLは上流GitHub Pagesを参照し、モジュール内キャッシュも踏襲する。
       LabのレスポンシブダイアログとWeb専用IPCを維持し、旧評価値・過去棋譜・勝敗表示と
       上流specs文書は追加しない。回帰確認はfloodgate.spec.tsとLoadRemoteFileDialog.spec.ts。
+
+  - sources:
+      - https://github.com/sunfish-shogi/shogihome/pull/1966
+      - https://github.com/sunfish-shogi/shogihome/pull/1967
+    summary: 自動バックアップでミリ秒消費時間と特殊指し手の種類を保持
+    status: candidate
+    priority: medium
+    effort: medium
+    assessed_lab_sha: 85d984f2c838799914369357d286fb960b0e544b
+    targets:
+      - shogihome/src/common/file/history.ts
+      - shogihome/src/server/file/history.ts
+      - shogihome/src/renderer/store/record.ts
+      - shogihome/src/renderer/store/index.ts
+    evidence: >-
+      BackupEntryV2はkifのみでpatchがない。ServerのsaveBackup(kif: string)と
+      rendererのwriteRecordBackupもKIF文字列だけを渡す。固定依存での最小再現では、
+      KIF往復で着手ノードのelapsedMs 1234が1000に切り捨てられ、
+      draw・maxMoves・impassはすべて持将棋（impass）として復元される。
+    next: >-
+      patchの形式と検証（件数・範囲・重複・秒単位との食い違いがあれば補正全体を捨てる）を決め、
+      保存・復元・兄弟統合時に補正を作らない条件を回帰テストで確認する。
+
+  - sources:
+      - https://github.com/sunfish-shogi/shogihome/pull/1996
+    summary: エンジンstderrをUSI出力と区別して扱う
+    status: candidate
+    priority: medium
+    effort: medium
+    assessed_lab_sha: 85d984f2c838799914369357d286fb960b0e544b
+    targets:
+      - engine-wrapper/wrapper/src/relay.rs
+      - shogihome/src/common/engine/relay_protocol.ts
+      - shogihome/src/server/engine/session.ts
+    evidence: >-
+      Rust relayはstdoutとstderrの双方を同一writerへforward_bytesで流す。
+      session.tsのhandleEngineLineは行頭のbestmove/checkmate・usiok・readyok・info・
+      WRAPPER_ERROR:を無条件に解釈するため、stderrの行がUSI端末行に見えれば
+      終端処理や終了になり得る。EPIPEと大量stderr時のドレイン自体はrelayで処理済み。
+    next: >-
+      relay protocolでstderrの種別を分離し、行単位でログとしてだけ出す。
+      WRAPPER_ERROR・行長上限・終了時ドレインとの整合と、stderrを出すエンジンでの回帰を確認する。
+
+  - sources:
+      - https://github.com/sunfish-shogi/shogihome/pull/1988
+    summary: 棋譜ディレクトリを読めなくなった時に索引を消さない
+    status: candidate
+    priority: medium
+    effort: small-to-medium
+    assessed_lab_sha: 85d984f2c838799914369357d286fb960b0e544b
+    targets:
+      - shogihome/src/server/helpers/kifu.ts
+      - shogihome/src/server/kifu_index/sync.ts
+    evidence: >-
+      getFileListは基底不在で空を返し、readdirの失敗を握り潰す。syncはstatに失敗した行を
+      filesOnDiskに入れず、DBにあって未観測の行を削除する。最小再現で、索引済み1件の
+      ディレクトリ消失後に再syncすると件数が0になりlastErrorも付かないことを確認。
+      コード上、ファイル監視のunlink・unlinkDirからも索引を削除する。保存通知の局所更新は
+      Labに既存。上流のワーカー障害向けの再試行は構成が異なるが、Labでも一時的なI/O失敗を
+      削除と誤認しない扱いが必要。
+    next: >-
+      全件スキャンとファイル監視の両方で、一時的に読めない場合と実際の削除を区別する。
+      アクセス不能時は索引を保持して理由を記録し、復旧後の再同期と通常削除の反映を確認する。
+
+  - sources:
+      - https://github.com/sunfish-shogi/shogihome/pull/1990
+    summary: 棋譜索引DBの初期化失敗を再試行できるようにする
+    status: candidate
+    priority: low
+    effort: small
+    assessed_lab_sha: 85d984f2c838799914369357d286fb960b0e544b
+    targets:
+      - shogihome/src/server/database/kifu_index.ts
+      - shogihome/src/server/main.ts
+    evidence: >-
+      initDatabaseは失敗時にdbと全statementをnullにして握り潰し、呼出しは
+      initializeServer内の1回だけ。再オープンや手動リトライの経路がなく、
+      再起動まで前例検索が空になる。上流主体の登録情報消失は環境変数設定で存在しない。
+    next: 初期化失敗を状態として表面化し、スキャン契機等で再オープンできるようにする。
+
+  - sources:
+      - https://github.com/sunfish-shogi/shogihome/pull/1998
+    summary: 書き込み中の同一棋譜への編集を保存済みで上書きしない
+    status: candidate
+    priority: low
+    effort: small
+    assessed_lab_sha: 85d984f2c838799914369357d286fb960b0e544b
+    targets:
+      - shogihome/src/renderer/store/record.ts
+      - shogihome/src/renderer/store/index.ts
+    evidence: >-
+      書込完了後にmarkAsSavedする核心と、別棋譜への置換時のガードはLabと同等。
+      ただしmarkAsSavedは_unsaved=falseを無条件にし、保存中に同一rootへappendMoveされた
+      編集を検出しない。doMove等にbusy検査はなく到達し得る。Server対局と一括解析は
+      スナップショット保存のためこの問題を持たない。
+    next: 保存開始時の状態を記録し、同一rootでも編集されていればパスだけ更新して未保存を維持する。
+
+  - sources:
+      - https://github.com/sunfish-shogi/shogihome/pull/1962
+    summary: 消費時間をミリ秒精度で表示
+    status: optional
+    assessed_lab_sha: 85d984f2c838799914369357d286fb960b0e544b
+    targets:
+      - shogihome/src/renderer/view/primitive/RecordView.vue
+      - shogihome/src/renderer/view/main/RecordPane.vue
+      - shogihome/src/renderer/store/record.ts
+    evidence: hasMillisecondTime相当はなく、RecordViewはmove.timeTextをそのまま表示し秒未満が伝わらない。
+    next: 要望が出たらミリ秒を含む棋譜でのみ表示を切り替える。
+
+  - sources:
+      - https://github.com/sunfish-shogi/shogihome/pull/1963
+    summary: 経過時間グラフの画面更新頻度を抑制
+    status: optional
+    assessed_lab_sha: 85d984f2c838799914369357d286fb960b0e544b
+    targets:
+      - shogihome/src/renderer/view/primitive/ElapsedTimeChart.vue
+    evidence: ply変化でchart.update、データ変化で毎手updateChartする上流PR前の形。LabにもLazyがある。
+    next: 要望が出たら100msのflushに寄せる。
+
+  - sources:
+      - https://github.com/sunfish-shogi/shogihome/pull/1866
+    summary: 定跡ファイルを開いた時に定跡ビューを表示
+    status: optional
+    assessed_lab_sha: 85d984f2c838799914369357d286fb960b0e544b
+    targets:
+      - shogihome/src/renderer/store/book.ts
+      - shogihome/src/renderer/view/primitive/RecordView.vue
+      - shogihome/src/renderer/view/main/RecordPane.vue
+    evidence: openBookFileの成功時も表示状態を変えず、showSubAreaはRecordViewの局所ref(false)のまま。
+    next: 要望が出たら表示状態をStoreへ移し、Server棋譜の選択経路でも開くことを確認する。
+
+  - sources:
+      - https://github.com/sunfish-shogi/shogihome/pull/1905
+    summary: 貼り付けダイアログでクリップボードを自動で読み取る
+    status: optional
+    assessed_lab_sha: 85d984f2c838799914369357d286fb960b0e544b
+    targets:
+      - shogihome/src/renderer/view/dialog/PasteDialog.vue
+    evidence: マウント時にreadTextを試みず、手動貼り付けのみ。
+    next: 要望が出たら空欄時のみ読み取り、失敗は無視する。
+
+  - sources:
+      - https://github.com/sunfish-shogi/shogihome/pull/1877
+    summary: 棋譜履歴の自動バックアップ条目に局面プレビューを表示
+    status: optional
+    assessed_lab_sha: 85d984f2c838799914369357d286fb960b0e544b
+    targets:
+      - shogihome/src/renderer/view/dialog/RecordFileHistoryDialog.vue
+    evidence: 条目にSimpleBoardViewのプレビューはない。バックアップ復元用KIFは条目に保持されている。
+    next: 要望が出たら30手目前後のプレビューを追加する。
+
+  - sources:
+      - https://github.com/sunfish-shogi/shogihome/pull/1906
+    summary: 盤と駒台の選択ハイライト色を統一
+    status: optional
+    assessed_lab_sha: 85d984f2c838799914369357d286fb960b0e544b
+    targets:
+      - shogihome/src/renderer/view/primitive/board/params.ts
+    evidence: 盤の選択色#0088ffに対し、駒台・compact・portraitは#ff4800。
+    next: 意匠判断。要望が出たら意味（選択中）の区別を保ったまま寄せるか決める。
+
+  - sources:
+      - https://github.com/sunfish-shogi/shogihome/pull/1924
+    summary: 対局中のエンジン異常終了時の自動再起動
+    status: investigate
+    effort: large
+    assessed_lab_sha: 85d984f2c838799914369357d286fb960b0e544b
+    targets:
+      - shogihome/src/server/engine/session.ts
+      - shogihome/src/server/engine/internal.ts
+      - shogihome/src/server/game/player.ts
+    evidence: >-
+      restartEngineOnCrash相当の設定・再起動ラッパーはなく、internal.tsはSTOPPEDで即拒否する。
+      Rust relayはエンジン終了で接続を閉じるだけで再起動も探索再開もしない。
+    next: >-
+      USIセッション所有とWrapper境界のどちらで再起動・時間控除・回数上限を持つか設計してから採否を判断する。
+
+  - sources:
+      - https://github.com/sunfish-shogi/shogihome/pull/1973
+      - https://github.com/sunfish-shogi/shogihome/pull/1975
+      - https://github.com/sunfish-shogi/shogihome/pull/1974
+    summary: Webから読み込んだ棋譜の自動更新と対局終了時の停止
+    status: investigate
+    assessed_lab_sha: 85d984f2c838799914369357d286fb960b0e544b
+    targets:
+      - shogihome/src/renderer/store/record.ts
+      - shogihome/src/renderer/store/index.ts
+      - shogihome/src/renderer/view/main/RecordPane.vue
+    evidence: importRecordFromRemoteURLは手動取込のみでtimerと切替UIがなく、取込時のカーソル追従もない。
+    next: 機能の要否と更新間隔・編集中や対局中の競合・終了判定を決める。#1974はそのUIの一部としてのみ対象。
+
+  - sources:
+      - https://github.com/sunfish-shogi/shogihome/pull/1909
+      - https://github.com/sunfish-shogi/shogihome/pull/1911
+    summary: モバイル向け画面の推奨を促す確認への置換
+    status: investigate
+    assessed_lab_sha: 85d984f2c838799914369357d286fb960b0e544b
+    targets:
+      - shogihome/src/renderer/index.ts
+    evidence: >-
+      LabはUIMode.AUTO時に非PCとみなした端末を?mobileへ強制遷移し、確認ダイアログはない。
+      上流は確認し拒否した時だけ記録する。
+    next: 強制遷移を維持するか確認方式にするか決める。変える場合は誤判定と再確認の煩わしさを確認する。
+
+  - sources:
+      - https://github.com/sunfish-shogi/shogihome/pull/1865
+    summary: 共有用WebアプリURLのドメイン変更への追随
+    status: investigate
+    priority: low
+    effort: small
+    assessed_lab_sha: 85d984f2c838799914369357d286fb960b0e544b
+    targets:
+      - shogihome/src/common/links/github.ts
+    evidence: webAppBaseURLはsunfish-shogi.github.ioのままで、上流のanalysis.shogihome.comではない。
+    next: Labの正規WebアプリURLを決めてから追随するかを判断する。
+
+  - sources:
+      - https://github.com/sunfish-shogi/shogihome/pull/1903
+      - https://github.com/sunfish-shogi/shogihome/pull/1953
+      - https://github.com/sunfish-shogi/shogihome/pull/1971
+    summary: npm監査のallowlist運用
+    status: investigate
+    priority: medium
+    effort: medium
+    assessed_lab_sha: 85d984f2c838799914369357d286fb960b0e544b
+    evidence: >-
+      Labにaudit workflow・audit-check・allowlistはなく、test.ymlはnpm auditのhigh/criticalで
+      直接失敗させる。#1953と#1971はallowlistデータのみで単独では意味を持たない。
+    next: 監査例外の運用が要るかを依存監査方針（#1662）と合わせて判断し、要る場合だけLab向けに設計する。
+
+  - sources:
+      - https://github.com/sunfish-shogi/shogihome/pull/1979
+    summary: エンジンが見つからない時に確認を出す
+    status: investigate
+    priority: low
+    effort: small-to-medium
+    assessed_lab_sha: 85d984f2c838799914369357d286fb960b0e544b
+    targets:
+      - shogihome/src/renderer/store/lan.ts
+      - shogihome/src/renderer/view/dialog/PlayerSelector.vue
+    evidence: >-
+      対象ダイアログはあるがエンジン管理ダイアログと確認導線はなく、一覧はLAN探索の結果に依存する。
+    next: 上流導線のままではなく再探索や接続確認への置換として採否を判断する。
+
+  - sources:
+      - https://github.com/sunfish-shogi/shogihome/pull/1995
+    summary: 連続対局の次局開始失敗時に閉じる処理
+    status: closed
+    assessed_lab_sha: 85d984f2c838799914369357d286fb960b0e544b
+    targets:
+      - shogihome/src/server/game/controller.ts
+    evidence: end()がSTARTINGでgoNextGameに失敗するとfailAndCloseへ進みIDLEに戻る。readiness失敗の既存テスト2件が成功。
+    resolution: Server所有セッションがfailedとして閉じて同等の保証を持つため移植不要。実エンジンでの開始失敗の通し確認は未実施。
+
+  - sources:
+      - https://github.com/sunfish-shogi/shogihome/pull/1985
+      - https://github.com/sunfish-shogi/shogihome/pull/1986
+    summary: 定跡の取込・保存・変換で既存データを失わない
+    status: closed
+    assessed_lab_sha: 85d984f2c838799914369357d286fb960b0e544b
+    targets:
+      - shogihome/src/server/book/index.ts
+      - shogihome/src/server/file/path.ts
+      - shogihome/src/server/file/atomic_stream.ts
+    evidence: >-
+      取込はmerged entryを基準にしscoreの上書きはdepth超過時のみ。パス比較は
+      realpathSync.nativeとwin32小文字化、保存はatomic rename。bookのscore関連テスト1件が成功。
+    resolution: >-
+      Server定跡実装が同等の保証を持つため移植不要。WASM変換と4GiB切捨ての経路はLabにない。
+      Windows/macOS実機での確認は未実施。
+
+  - sources:
+      - https://github.com/sunfish-shogi/shogihome/pull/1987
+      - https://github.com/sunfish-shogi/shogihome/pull/1991
+      - https://github.com/sunfish-shogi/shogihome/pull/1992
+    summary: 棋譜索引の複数プロセス競合・作り直し・ホスト異常終了への耐性
+    status: closed
+    assessed_lab_sha: 85d984f2c838799914369357d286fb960b0e544b
+    targets:
+      - shogihome/src/server/database/kifu_index.ts
+      - shogihome/src/server/kifu_index/sync.ts
+    evidence: >-
+      LabはServer所有の単一SQLite（WAL・BEGIN IMMEDIATE）で、roots.jsonやmanifestや
+      utilityProcessホストを持たない。起動時syncが版と欠落で差分を再構築し、finallyで状態を戻す。
+    resolution: >-
+      構造上同等の保証のため移植不要。スキャン中止（#1988）と初期化再試行（#1990）は別候補として残す。
 
 # Fixed historical reference, independent of the evolving candidate list.
 initial_audit:
