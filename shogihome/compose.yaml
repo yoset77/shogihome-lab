@@ -5,9 +5,16 @@ services:
     build: .
     restart: unless-stopped
     init: true
+    # ローカルのみに公開する場合は "127.0.0.1:8140:8140" にする。
     ports:
-      - "${HOST_PORT}:8140"
+      - "8140:8140"
     volumes:
       - ./data:/app/data
+      # 棋譜・定跡フォルダを使う場合はマウントし、.env の KIFU_DIR を /app/records にする。
+      # - ./records:/app/records
     env_file:
+      # コンテナ内では .env の値がホスト上と異なる意味になる:
+      # - BIND_ADDRESS: コンテナ内の待受。外部から接続するには 0.0.0.0 にする。
+      # - REMOTE_ENGINE_HOST: コンテナから見た接続先。
+      # - ALLOWED_ORIGINS: ブラウザから開くホスト側のURL（例: http://192.168.1.10:8140）。
       - .env
