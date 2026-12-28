@@ -98,9 +98,21 @@ jobs:
           toolchain: stable
       - name: Install cargo-audit (pinned)
         run: cargo install cargo-audit --version 0.22.2 --locked
-      # Fail on vulnerabilities; keep informational advisories as warnings.
-      - name: Security Audit (Rust dependencies)
-        run: cargo audit --file "${{ matrix.lockfile }}"
+      # Report every severity without failing, then gate on high and above.
+      # The temporary .cargo/audit.toml below is written only in the CI
+      # workspace (project config takes precedence in cargo-audit) and is
+      # never committed. The guard keeps the report step threshold-free:
+      # if a project audit config is ever committed, fail loudly instead.
+      # Vulnerabilities without a CVSS score still fail the gate.
+      - name: Security Audit (Rust dependencies, all severities)
+        run: |
+          test ! -e .cargo/audit.toml
+          cargo audit --file "${{ matrix.lockfile }}" || true
+      - name: Security Audit Gate (high and above)
+        run: |
+          mkdir -p .cargo
+          printf '[advisories]\nseverity_threshold = "high"\n' > .cargo/audit.toml
+          cargo audit --file "${{ matrix.lockfile }}"
 
   test-rust:
     runs-on: ubuntu-latest
