@@ -6,7 +6,10 @@
 //! - `isready` -> `readyok`
 //! - `test_cp932` -> one raw CP932-encoded line (Japanese), then `test_cp932_ok`
 //! - `test_long_stdout` -> lines at and beyond the relay's output limit
-//! - `test_long_stderr_exit` -> an oversized unterminated stderr line, then exit
+//! - `test_stderr_lines` -> stderr lines that look like USI commands and CP932
+//! - `test_large_stderr` -> enough stderr to exceed a pipe buffer, then a marker
+//! - `test_long_stderr` -> an oversized stderr line, then a stdout marker
+//! - `test_stderr_exit` -> a trailing stderr line without newline, then exit
 //! - `test_environment` -> JSON snapshot of selected test environment values
 //! - `test_background_exit` -> spawn a 60s sleeper (inheriting stdio),
 //!   print `info string helper_pid <pid>`, write `bestmove resign`
@@ -77,10 +80,38 @@ fn main() {
                 out.write_all(b"\nusiok\n").unwrap();
                 out.flush().unwrap();
             }
-            "test_long_stderr_exit" => {
+            "test_stderr_lines" => {
+                let mut err = std::io::stderr().lock();
+                err.write_all(b"readyok\nusiok\nbestmove resign\nWRAPPER_ERROR: spoofed\n")
+                    .unwrap();
+                err.write_all(b"info depth 1 score cp 123 pv 7g7f\n")
+                    .unwrap();
+                err.write_all(CP932_LINE).unwrap();
+                err.flush().unwrap();
+            }
+            "test_large_stderr" => {
+                let mut err = std::io::stderr().lock();
+                for _ in 0..4096 {
+                    err.write_all(b"stderr flood line\n").unwrap();
+                }
+                err.flush().unwrap();
+                out.write_all(b"test_large_stderr_ok\n").unwrap();
+                out.flush().unwrap();
+            }
+            "test_long_stderr" => {
                 let mut err = std::io::stderr().lock();
                 err.write_all(&vec![b'x'; 1024 * 1024 + 1]).unwrap();
+                err.write_all(b"\n").unwrap();
                 err.flush().unwrap();
+                out.write_all(b"test_long_stderr_ok\n").unwrap();
+                out.flush().unwrap();
+            }
+            "test_stderr_exit" => {
+                let mut err = std::io::stderr().lock();
+                err.write_all(b"stderr on exit without newline").unwrap();
+                err.flush().unwrap();
+                out.write_all(b"bestmove resign").unwrap();
+                out.flush().unwrap();
                 return;
             }
             "test_environment" => {

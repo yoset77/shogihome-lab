@@ -31,6 +31,9 @@ use crate::process::{is_not_found, spawn_engine, EngineChild};
 const QUIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 const TERM_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 const DRAIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(1);
+/// Maximum raw stderr bytes retained for one log line. Longer lines are
+/// logged with a truncation marker instead of ending the session.
+const MAX_ENGINE_STDERR_LINE_BYTES: usize = 16 * 1024;
 /// Upper bound for one socket/stdin write (including flush). Every relay
 /// write races this timeout against listener shutdown so a peer that stops
 /// reading can never wedge termination or cancellation.
@@ -188,13 +191,23 @@ pub async fn handle_connection(stream: TcpStream, ctx: RelayContext, mut permit:
             ));
         }
     }
+    let engine_pid = child.id();
     log::info(&format!(
         "started engine '{engine_id}' path {} pid {:?}",
         engine_path.display(),
-        child.id()
+        engine_pid
     ));
+    let stderr_prefix = format!("engine '{engine_id}' pid {engine_pid} stderr");
 
-    let stdin = relay_loop(&mut reader, &mut writer, &mut child, option_lines, &ctx).await;
+    let stdin = relay_loop(
+        &mut reader,
+        &mut writer,
+        &mut child,
+        option_lines,
+        &ctx,
+        &stderr_prefix,
+    )
+    .await;
     cleanup(&mut writer, &mut child, stdin).await;
 }
 
@@ -286,6 +299,7 @@ async fn relay_loop(
     child: &mut EngineChild,
     option_lines: Vec<String>,
     ctx: &RelayContext,
+    stderr_prefix: &str,
 ) -> Option<tokio::process::ChildStdin> {
     let mut stdin = child.stdin().take();
     let mut stdout: Option<Box<dyn AsyncRead + Unpin + Send>> =
@@ -297,7 +311,7 @@ async fn relay_loop(
 
     let mut cbuf: Vec<u8> = Vec::new();
     let mut obuf: Vec<u8> = Vec::new();
-    let mut ebuf: Vec<u8> = Vec::new();
+    let mut stderr_lines = EngineStderrBuffer::default();
     let mut otmp = vec![0u8; 8192];
     let mut etmp = vec![0u8; 8192];
     let mut stdout_eof = stdout.is_none();
@@ -321,16 +335,24 @@ async fn relay_loop(
                 // Reaped leaders may leave helpers holding the inherited pipes.
                 child.terminate_tree(false);
                 // Preserve buffered terminal output, but never wait indefinitely
-                // on a pipe or on a client that has stopped reading.
+                // on a pipe or on a client that has stopped reading. Stderr is
+                // logged locally and must not depend on the client socket.
                 let _ = tokio::time::timeout(DRAIN_TIMEOUT, async {
-                    if let Some(out) = stdout.as_mut() {
-                        drain_stream(out, &mut obuf, writer, &mut shutdown).await?;
-                    }
-                    if let Some(err) = stderr.as_mut() {
-                        drain_stream(err, &mut ebuf, writer, &mut shutdown).await?;
-                    }
-                    Ok::<(), ()>(())
-                }).await;
+                    tokio::join!(
+                        async {
+                            if let Some(out) = stdout.as_mut() {
+                                let _ =
+                                    drain_stream(out, &mut obuf, writer, &mut shutdown).await;
+                            }
+                        },
+                        async {
+                            if let Some(err) = stderr.as_mut() {
+                                drain_stderr(err, &mut stderr_lines, stderr_prefix).await;
+                            }
+                        },
+                    );
+                })
+                .await;
                 break;
             }
 
@@ -394,16 +416,15 @@ async fn relay_loop(
                 match result {
                     Ok(0) => {
                         stderr_eof = true;
-                        if flush_line(&mut ebuf, writer, &mut shutdown).await.is_err() {
-                            break;
-                        }
+                        finish_stderr_lines(&mut stderr_lines, stderr_prefix);
                     }
                     Ok(n) => {
-                        if forward_bytes(&etmp[..n], &mut ebuf, writer, &mut shutdown).await.is_err() {
-                            break;
-                        }
+                        log_stderr_chunk(&mut stderr_lines, &etmp[..n], stderr_prefix);
                     }
-                    Err(_) => stderr_eof = true,
+                    Err(_) => {
+                        stderr_eof = true;
+                        finish_stderr_lines(&mut stderr_lines, stderr_prefix);
+                    }
                 }
             }
         }
@@ -416,6 +437,9 @@ async fn relay_loop(
         }
     }
 
+    // Flush any buffered stderr line on every exit path so logging does not
+    // depend on the relay staying open.
+    finish_stderr_lines(&mut stderr_lines, stderr_prefix);
     stdin
 }
 
@@ -525,6 +549,88 @@ fn trim_newline(line: &[u8]) -> &[u8] {
     &line[..end]
 }
 
+#[derive(Debug, PartialEq, Eq)]
+struct StderrLine {
+    text: String,
+    truncated: bool,
+}
+
+/// Bounded line buffer for engine stderr. Stderr is log-only: complete lines
+/// are decoded and logged, while oversized lines retain a bounded prefix and
+/// are marked truncated so a noisy engine cannot grow memory or end the relay.
+#[derive(Default)]
+struct EngineStderrBuffer {
+    pending: Vec<u8>,
+    truncated: bool,
+}
+
+impl EngineStderrBuffer {
+    fn push(&mut self, chunk: &[u8]) -> Vec<StderrLine> {
+        let mut lines = Vec::new();
+        let mut start = 0;
+        for (index, &byte) in chunk.iter().enumerate() {
+            if byte != b'\n' {
+                continue;
+            }
+            self.append(&chunk[start..index]);
+            if let Some(line) = self.flush() {
+                lines.push(line);
+            }
+            start = index + 1;
+        }
+        self.append(&chunk[start..]);
+        lines
+    }
+
+    fn finish(&mut self) -> Option<StderrLine> {
+        self.flush()
+    }
+
+    fn append(&mut self, bytes: &[u8]) {
+        let remaining = MAX_ENGINE_STDERR_LINE_BYTES.saturating_sub(self.pending.len());
+        if bytes.len() > remaining {
+            self.pending.extend_from_slice(&bytes[..remaining]);
+            self.truncated = true;
+        } else {
+            self.pending.extend_from_slice(bytes);
+        }
+    }
+
+    fn flush(&mut self) -> Option<StderrLine> {
+        let truncated = std::mem::replace(&mut self.truncated, false);
+        let pending = std::mem::take(&mut self.pending);
+        let trimmed = trim_newline(&pending);
+        if trimmed.is_empty() && !truncated {
+            return None;
+        }
+        let text = decode_line(trimmed);
+        if text.is_empty() && !truncated {
+            return None;
+        }
+        Some(StderrLine { text, truncated })
+    }
+}
+
+fn log_stderr_line(prefix: &str, line: StderrLine) {
+    if line.truncated {
+        log::warn_compat(&format!("{prefix}: {} [truncated]", line.text));
+    } else {
+        log::info(&format!("{prefix}: {}", line.text));
+    }
+}
+
+fn log_stderr_chunk(buffer: &mut EngineStderrBuffer, chunk: &[u8], prefix: &str) {
+    for line in buffer.push(chunk) {
+        log_stderr_line(prefix, line);
+    }
+}
+
+fn finish_stderr_lines(buffer: &mut EngineStderrBuffer, prefix: &str) {
+    if let Some(line) = buffer.finish() {
+        log_stderr_line(prefix, line);
+    }
+}
+
 /// Read a pipe to EOF, forwarding everything (used after engine exit).
 /// Stops early on a dead client so the post-exit drain cannot wedge cleanup.
 async fn drain_stream(
@@ -542,6 +648,23 @@ async fn drain_stream(
         }
     }
     flush_line(pending, writer, shutdown).await
+}
+
+/// Read engine stderr to EOF, logging each bounded line (used after engine exit).
+async fn drain_stderr(
+    pipe: &mut (dyn AsyncRead + Unpin + Send),
+    buffer: &mut EngineStderrBuffer,
+    prefix: &str,
+) {
+    let mut tmp = vec![0u8; 8192];
+    loop {
+        match pipe.read(&mut tmp).await {
+            Ok(0) => break,
+            Ok(n) => log_stderr_chunk(buffer, &tmp[..n], prefix),
+            Err(_) => break,
+        }
+    }
+    finish_stderr_lines(buffer, prefix);
 }
 
 /// Idempotent end-of-session cleanup: `quit` -> 5s -> tree SIGTERM/taskkill

@@ -884,22 +884,25 @@ candidates:
   - sources:
       - https://github.com/sunfish-shogi/shogihome/pull/1996
     summary: エンジンstderrをUSI出力と区別して扱う
-    status: candidate
-    priority: medium
-    effort: medium
+    status: closed
     assessed_lab_sha: 85d984f2c838799914369357d286fb960b0e544b
     targets:
       - engine-wrapper/wrapper/src/relay.rs
-      - shogihome/src/common/engine/relay_protocol.ts
-      - shogihome/src/server/engine/session.ts
+      - engine-wrapper/wrapper/src/relay_tests.rs
+      - engine-wrapper/wrapper/examples/fake_usi_engine.rs
+      - engine-wrapper/tests/test_wrapper_contract.py
+      - docs/architecture/remote-engine.md
     evidence: >-
       Rust relayはstdoutとstderrの双方を同一writerへforward_bytesで流す。
       session.tsのhandleEngineLineは行頭のbestmove/checkmate・usiok・readyok・info・
       WRAPPER_ERROR:を無条件に解釈するため、stderrの行がUSI端末行に見えれば
       終端処理や終了になり得る。EPIPEと大量stderr時のドレイン自体はrelayで処理済み。
-    next: >-
-      relay protocolでstderrの種別を分離し、行単位でログとしてだけ出す。
-      WRAPPER_ERROR・行長上限・終了時ドレインとの整合と、stderrを出すエンジンでの回帰を確認する。
+    resolution: >-
+      relayはengine stderrをUSIのTCPストリームへ流さず、engine IDとPIDを付けて
+      Wrapperログへ行単位で出力する。行長上限超過は切り詰めて警告し、sessionを継続する。
+      終了時ドレインの残り行もログへ出す。Launcherは既存どおりwrapper.logへ回収し、
+      session.ts・公開relay protocolは変更しない。stderrを出すfake engineで
+      分離・大量出力・長行・終了時残りとCP932をcontract testで確認した。
 
   - sources:
       - https://github.com/sunfish-shogi/shogihome/pull/1988
