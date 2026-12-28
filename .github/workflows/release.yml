@@ -245,4 +245,17 @@ jobs:
           # reject later asset changes; fixes must use a new version and tag.
           draft: true
           prerelease: ${{ contains(github.ref_name, 'alpha') || contains(github.ref_name, 'beta') || contains(github.ref_name, 'rc') }}
+          # Keep manual download and update guidance above generated notes.
+          body: |
+            ## ダウンロード
+
+            - **通常版（推奨）:** [shogihome-lab-${{ github.ref_name }}.zip](https://github.com/yoset77/shogihome-lab/releases/download/${{ github.ref_name }}/shogihome-lab-${{ github.ref_name }}.zip)<br>
+              Webサーバーとエンジン側ツールの両方が入っています。
+            - **エンジン側ツール:** [shogihome-lab-engine-tools-${{ github.ref_name }}.zip](https://github.com/yoset77/shogihome-lab/releases/download/${{ github.ref_name }}/shogihome-lab-engine-tools-${{ github.ref_name }}.zip)<br>
+              Webサーバーを別のPCやDockerで動かす場合に使用します。
+
+            ## アップデートする場合
+
+            旧版を「停止して終了」し、新版は**別のフォルダ**に展開してください。初回起動時の「データの引継ぎ」で旧版のフォルダを選ぶと、データと設定を引き継げます。詳しい手順は同梱の `README.txt` を参照してください。
+            エンジン側ツールを更新する場合は、engine-tools版に同梱の `README.txt` を参照してください。
           generate_release_notes: true
