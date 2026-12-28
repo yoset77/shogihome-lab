@@ -121,7 +121,7 @@ cargo run --locked -p shogihome-engine-wrapper -- --config-dir .
 ```shell
 cd shogihome
 cp .env.example .env
-# .env を編集
+# .env を編集（compose.yaml も確認）
 docker compose up -d --build
 ```
 ※ エンジンラッパー (`engine-wrapper/`) は別途ホストマシン等で起動する必要があります。
