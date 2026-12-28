@@ -68,7 +68,11 @@ Check titles, descriptions, and changed paths, then inspect potentially relevant
 - Prioritize records, save/restore, USI, external inputs/URLs, and security. For replaced
   implementations, inspect the owning boundary even when no source path matches.
 - Generated output, upstream packaging, and WASM-only features are usually irrelevant, but mixed
-  PRs can still contain useful common changes. Check dependencies against the pinned Lab lockfile.
+  PRs can still contain useful common changes. Pure dependency version bumps (manifests/lockfiles
+  and generated output only, with no source, script, workflow, configuration, or test changes) are
+  out of scope for candidate recording; Lab's Dependabot, audit CI, and lockfile govern them.
+  Still enumerate them in the shallow scan so mixed PRs are not missed, and review any accompanying
+  code or configuration changes.
 
 For a merge, compare its first parent to the landed merge commit, including conflict resolutions;
 plain `git show` can hide changes. For squash/rebase merges, identify the complete landed range.
