@@ -51,7 +51,7 @@ Process treeの所有と回収は共有 [`process/`](../../engine-wrapper/proces
 
 [`admission.rs`](../../engine-wrapper/wrapper/src/admission.rs) は全TCP接続と初期通信待ちの枠を別々に制限し、超過接続をタスク生成前に拒否します。認証と初期commandには接続受理から共通の絶対期限を適用します。これらはUSI状態とは独立した通信境界の制限です。
 
-Engine出力は標準出力・標準エラーそれぞれで行長を制限します。上限を超えた行は中継せず、理由をログに残して該当sessionを終了します。
+標準出力はUSI出力として行長を制限し、上限を超えた行は中継せず、理由をログに残して該当sessionを終了します。標準エラーはUSI出力へ混ぜず、行単位（長すぎる行は切り詰め）でengine IDとPIDを付けてWrapperログへ出力し、sessionの状態遷移には使用しません。Launcherは既存のserviceログ経路でWrapperの標準エラーを `wrapper.log` へ回収します。
 
 設定値と解決規則は [`wrapper/`](../../engine-wrapper/wrapper/) と [`.env.example`](../../engine-wrapper/.env.example) を正本とします。Launcherからの起動・設定編集の境界は [Launcher Architecture](launcher.md) を参照してください。設定エディタはリソース予算を GUI から編集でき、初期値として実行マシンの論理コア数を提案します。
 
@@ -141,4 +141,4 @@ TCP protocolはWebSocket relayとは別のline-oriented contractです。次の�
 
 ### Wrapper to USI Engine
 
-Wrapperはprocess起動、option注入、stream relay、cleanupを担当します。USI state machineはMiddle Server、公開relayのrenderer側の局面照合は `lan_player.ts` が担当します。認証、行読込、文字encoding、option schemaの詳細はwrapper実装とcontract suiteを正本とします。
+Wrapperはprocess起動、option注入、stdoutのUSI relay、stderrのログ出力、cleanupを担当します。USI state machineはMiddle Server、公開relayのrenderer側の局面照合は `lan_player.ts` が担当します。認証、行読込、文字encoding、option schemaの詳細はwrapper実装とcontract suiteを正本とします。

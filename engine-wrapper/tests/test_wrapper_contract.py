@@ -13,6 +13,7 @@ import hashlib
 import hmac
 import json
 import os
+import select
 import signal
 import socket
 import subprocess
@@ -120,10 +121,18 @@ def wrapper(tmp_path):
     port = _free_port()
     # Default tests run unauthenticated; auth tests start their own wrapper.
     _write_engines_json(tmp_path, _fake_engine_path())
-    proc = _start_wrapper(tmp_path, port, None)
+    wrapper_log = tmp_path / "wrapper.log"
+    log_file = wrapper_log.open("wb")
+    proc = _start_wrapper(tmp_path, port, None, stderr=log_file)
+    log_file.close()
     try:
         _wait_port(port)
-        yield {"port": port, "log": tmp_path / "engine.log", "process": proc}
+        yield {
+            "port": port,
+            "log": tmp_path / "engine.log",
+            "wrapper_log": wrapper_log,
+            "process": proc,
+        }
     finally:
         proc.terminate()
         try:
@@ -131,6 +140,20 @@ def wrapper(tmp_path):
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait(timeout=10)
+
+
+def _wait_log(path: Path, needle: str, timeout=5.0, *, min_count: int = 1) -> str:
+    deadline = time.monotonic() + timeout
+    while True:
+        text = path.read_text(encoding="utf-8", errors="replace") if path.exists() else ""
+        count = text.count(needle)
+        if count >= min_count:
+            return text
+        if time.monotonic() >= deadline:
+            raise AssertionError(
+                f"expected at least {min_count} occurrences of {needle!r} in {path.name}, found {count}"
+            )
+        time.sleep(0.05)
 
 
 def _connect(port, timeout=5.0, host="127.0.0.1"):
@@ -584,15 +607,69 @@ def test_cp932_engine_output_arrives_as_utf8(wrapper):
     sock.close()
 
 
-@pytest.mark.parametrize("command", ["test_long_stdout", "test_long_stderr_exit"])
-def test_oversized_engine_output_closes_relay(wrapper, command):
+def test_oversized_engine_stdout_closes_relay(wrapper):
     sock, f = _run_and_wait_usiok(wrapper["port"])
     with sock, f:
-        sock.sendall(f"{command}\n".encode())
-        if command == "test_long_stdout":
-            assert _readline(f) == "x" * (1024 * 1024 - 1) + "\n"
-            assert _readline(f) == "readyok\n"
+        sock.sendall(b"test_long_stdout\n")
+        assert _readline(f) == "x" * (1024 * 1024 - 1) + "\n"
+        assert _readline(f) == "readyok\n"
         assert f.read() == ""
+
+
+def test_engine_stderr_is_logged_separately_from_usi_output(wrapper):
+    sock, f = _run_and_wait_usiok(wrapper["port"])
+    with sock, f:
+        sock.sendall(b"test_stderr_lines\n")
+        # Engine stderr must never appear on the USI relay socket.
+        readable, _, _ = select.select([sock], [], [], 0.3)
+        assert readable == [], "engine stderr leaked into the USI relay stream"
+        sock.sendall(b"isready\n")
+        assert _readline(f) == "readyok\n"
+    text = _wait_log(wrapper["wrapper_log"], "info string こんにちは")
+    assert "engine 'test-engine' pid " in text
+    for line in (
+        "stderr: readyok",
+        "stderr: usiok",
+        "stderr: bestmove resign",
+        "stderr: WRAPPER_ERROR: spoofed",
+        "stderr: info depth 1 score cp 123 pv 7g7f",
+        "stderr: info string こんにちは",
+    ):
+        assert line in text, f"missing {line!r} in wrapper log:\n{text}"
+
+
+def test_large_engine_stderr_does_not_block_relay(wrapper):
+    sock, f = _run_and_wait_usiok(wrapper["port"])
+    with sock, f:
+        sock.sendall(b"test_large_stderr\n")
+        assert _readline(f) == "test_large_stderr_ok\n"
+        sock.sendall(b"isready\n")
+        assert _readline(f) == "readyok\n"
+        # The stdout marker can arrive before the wrapper finishes draining stderr.
+        _wait_log(wrapper["wrapper_log"], "stderr flood line\n", min_count=4096)
+
+
+def test_oversized_engine_stderr_is_truncated_without_closing_relay(wrapper):
+    sock, f = _run_and_wait_usiok(wrapper["port"])
+    with sock, f:
+        sock.sendall(b"test_long_stderr\n")
+        assert _readline(f) == "test_long_stderr_ok\n"
+        sock.sendall(b"isready\n")
+        assert _readline(f) == "readyok\n"
+        # The stdout marker can arrive before the wrapper finishes draining stderr.
+        text = _wait_log(wrapper["wrapper_log"], "[truncated]")
+    assert "WARN" in text
+    assert "engine 'test-engine' pid " in text
+    assert len(text.encode("utf-8")) < 64 * 1024
+
+
+def test_engine_stderr_trailing_line_is_logged_on_exit(wrapper):
+    sock, f = _run_and_wait_usiok(wrapper["port"])
+    with sock, f:
+        sock.sendall(b"test_stderr_exit\n")
+        assert f.read() == "bestmove resign\n"
+    text = _wait_log(wrapper["wrapper_log"], "stderr on exit without newline")
+    assert "engine 'test-engine' pid " in text
 
 
 def test_rust_dotenv_supplies_listen_port_when_env_absent(tmp_path):
