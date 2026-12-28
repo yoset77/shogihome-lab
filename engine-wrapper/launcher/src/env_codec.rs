@@ -9,7 +9,7 @@
 //! each candidate with the shared parser. Node round-trips are covered by
 //! integration tests. Unrepresentable values fail before any file is touched.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use crate::error::LauncherError;
@@ -148,24 +148,33 @@ struct Entry {
     commented: bool,
 }
 
+/// Return the assignment body of a commented-out entry, if the line is one.
+///
+/// `#+` followed by optional whitespace (or containing `=`) marks a
+/// commented entry; ordinary prose after `#` is not treated as one.
+fn commented_entry_body(line: &str) -> Option<&str> {
+    let stripped = line.trim();
+    let after = stripped.strip_prefix('#')?;
+    let after_hashes = after.trim_start_matches('#');
+    if after_hashes.is_empty()
+        || after_hashes.starts_with(char::is_whitespace)
+        || after_hashes.contains('=')
+    {
+        Some(after_hashes.trim_start())
+    } else {
+        None
+    }
+}
+
 fn split_entries(content: &str) -> (Vec<Entry>, std::collections::HashSet<String>) {
     let mut entries = Vec::new();
     let mut active = std::collections::HashSet::new();
     for line in content.split_inclusive('\n') {
         let stripped = line.trim();
-        let mut commented = false;
-        let mut rest = stripped;
-        if let Some(after) = rest.strip_prefix('#') {
-            // `#+` followed by optional whitespace = commented entry.
-            let after_hashes = after.trim_start_matches('#');
-            if after_hashes.is_empty()
-                || after_hashes.starts_with(char::is_whitespace)
-                || after_hashes.contains('=')
-            {
-                commented = true;
-                rest = after_hashes.trim_start();
-            }
-        }
+        let (rest, commented) = match commented_entry_body(line) {
+            Some(rest) => (rest, true),
+            None => (stripped, false),
+        };
         let mut key = None;
         if commented || !stripped.starts_with('#') {
             // Single scanner shared with `parse_env`: `export ` and
@@ -255,9 +264,86 @@ pub fn upsert_env_values(
         .map_err(|e| LauncherError::io(format!("writing {}", path.display()), e))
 }
 
-/// Merge old user values onto a new template file (ported from
-/// `smart_merge_env`): the new file wins structurally; old values overlay
-/// matching active keys; old-only keys are dropped.
+fn split_line_ending(line: &str) -> (&str, &str) {
+    if let Some(body) = line.strip_suffix("\r\n") {
+        (body, "\r\n")
+    } else if let Some(body) = line.strip_suffix('\n') {
+        (body, "\n")
+    } else {
+        (line, "")
+    }
+}
+
+/// Keys that the old file defines only in commented-out lines.
+///
+/// Active keys come exclusively from the parser's `old_values`, so syntax
+/// the line scanner interprets differently cannot enable a disabled setting.
+fn old_commented_keys(old_content: &str, old_values: &HashMap<String, String>) -> HashSet<String> {
+    let (entries, _) = split_entries(old_content);
+    let mut keys = HashSet::new();
+    for entry in entries {
+        let Some(key) = entry.key else {
+            continue;
+        };
+        if entry.commented && !old_values.contains_key(&key) {
+            keys.insert(key);
+        }
+    }
+    keys
+}
+
+fn replace_assignment_value(body: &str, value: &str) -> String {
+    match body.find('=') {
+        Some(eq) => format!("{}{}", &body[..=eq], value),
+        None => body.to_string(),
+    }
+}
+
+/// Merge values and key states from an old file onto a new template.
+///
+/// Template comments, ordering and keys absent from the old file are kept.
+/// A key present in the old file keeps its active/commented state, and active
+/// keys also keep their value; keys removed from the template are not carried
+/// over.
+pub(crate) fn merge_env_content(
+    old_content: &str,
+    old_values: &HashMap<String, String>,
+    new_content: &str,
+) -> Result<String, LauncherError> {
+    let old_commented = old_commented_keys(old_content, old_values);
+    let (new_entries, _) = split_entries(new_content);
+    let mut merged = String::with_capacity(new_content.len());
+    for entry in &new_entries {
+        let Some(key) = entry.key.as_deref() else {
+            merged.push_str(&entry.line);
+            continue;
+        };
+        if let Some(old) = old_values.get(key) {
+            let formatted = format_env_value(key, old)?;
+            let (_, eol) = split_line_ending(&entry.line);
+            let body = if entry.commented {
+                commented_entry_body(&entry.line).unwrap_or_else(|| entry.line.trim())
+            } else {
+                split_line_ending(&entry.line).0
+            };
+            merged.push_str(&replace_assignment_value(body, &formatted));
+            merged.push_str(eol);
+        } else if !entry.commented && old_commented.contains(key) {
+            let (body, eol) = split_line_ending(&entry.line);
+            merged.push_str("# ");
+            merged.push_str(body);
+            merged.push_str(eol);
+        } else {
+            merged.push_str(&entry.line);
+        }
+    }
+    Ok(merged)
+}
+
+/// Merge an old user file onto a new template file (ported from
+/// `smart_merge_env`): the new file wins structurally, while keys present in
+/// the old file retain their active/commented state and active keys retain
+/// their value. Old-only keys are dropped.
 pub fn smart_merge_env(
     old_path: &Path,
     new_path: &Path,
@@ -290,30 +376,7 @@ pub fn smart_merge_env(
     }
     let new_content = std::fs::read_to_string(new_path)
         .map_err(|e| LauncherError::io(format!("reading {}", new_path.display()), e))?;
-    let mut merged = String::new();
-    for line in new_content.split_inclusive('\n') {
-        let stripped = line.trim();
-        if stripped.is_empty() || stripped.starts_with('#') || !stripped.contains('=') {
-            merged.push_str(line);
-            continue;
-        }
-        if let Some(eq) = line.find('=') {
-            let lhs = line[..eq].trim();
-            // Templates may carry `export ` (space or tab); overlay old
-            // values while preserving the prefix spelling.
-            let body = strip_export_prefix(lhs);
-            let prefix_len = lhs.len() - body.len();
-            let prefix = &lhs[..prefix_len];
-            let key = body.trim();
-            if is_valid_key(key) {
-                if let Some(old) = old_values.get(key) {
-                    merged.push_str(&format!("{prefix}{key}={}\n", format_env_value(key, old)?));
-                    continue;
-                }
-            }
-        }
-        merged.push_str(line);
-    }
+    let merged = merge_env_content(&old_content, &old_values, &new_content)?;
     write_atomic(dest_path, merged.as_bytes())
         .map_err(|e| LauncherError::io(format!("writing {}", dest_path.display()), e))
 }
@@ -446,6 +509,97 @@ mod tests {
         let merged = std::fs::read_to_string(&dest).unwrap();
         assert!(merged.contains("export PORT=9000"), "{merged}");
         assert!(merged.contains("export\tOTHER=1"), "{merged}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn merge_preserves_old_key_states_values_and_template_structure() {
+        let dir = std::env::temp_dir().join(format!("merge-state-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let old = dir.join("old.env");
+        let new = dir.join("new.env");
+        let dest = dir.join("dest.env");
+        std::fs::write(
+            &old,
+            "# ACTIVE_TO_COMMENTED=old comment\n\
+             ACTIVE_TO_COMMENTED=old value\n\
+             ACTIVE_TO_ACTIVE=9000\n\
+             # COMMENTED_TO_ACTIVE=old-off\n\
+             # COMMENTED_TO_COMMENTED=true\n\
+             # DUP=old-commented\n\
+             DUP=first\n\
+             DUP=last\n\
+             EMPTY_ACTIVE=\n\
+             QUOTED=old \"#value\"\n\
+             export EXPORTED=old\n\
+             OLD_ONLY=drop\n",
+        )
+        .unwrap();
+        std::fs::write(
+            &new,
+            "# ACTIVE_TO_COMMENTED=default\n\
+             ACTIVE_TO_ACTIVE=8140\n\
+             COMMENTED_TO_ACTIVE=default\n\
+             # COMMENTED_TO_COMMENTED=true\n\
+             DUP=default\n\
+             EMPTY_ACTIVE=default\n\
+             # QUOTED=default\n\
+             export EXPORTED=new\n\
+             ABSENT_ACTIVE=new\n\
+             # ABSENT_COMMENTED=new\n\
+             \n\
+             # trailing comment\n",
+        )
+        .unwrap();
+
+        smart_merge_env(&old, &new, &dest).unwrap();
+        let merged = std::fs::read_to_string(&dest).unwrap();
+        assert_eq!(
+            merged,
+            "ACTIVE_TO_COMMENTED=old value\n\
+             ACTIVE_TO_ACTIVE=9000\n\
+             # COMMENTED_TO_ACTIVE=default\n\
+             # COMMENTED_TO_COMMENTED=true\n\
+             DUP=last\n\
+             EMPTY_ACTIVE=\n\
+             QUOTED='old \"#value\"'\n\
+             export EXPORTED=old\n\
+             ABSENT_ACTIVE=new\n\
+             # ABSENT_COMMENTED=new\n\
+             \n\
+             # trailing comment\n"
+        );
+        assert!(!merged.contains("OLD_ONLY"));
+        // Merging the result again is a no-op.
+        std::fs::write(&old, &merged).unwrap();
+        smart_merge_env(&old, &new, &dest).unwrap();
+        assert_eq!(std::fs::read_to_string(&dest).unwrap(), merged);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn merge_decides_active_state_from_parsed_values() {
+        let dir = std::env::temp_dir().join(format!("merge-parser-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let old = dir.join("old.env");
+        let new = dir.join("new.env");
+        let dest = dir.join("dest.env");
+        std::fs::write(
+            &old,
+            "# BIND_ADDRESS=0.0.0.0\n\
+             BIND_ADDRESS=\"unterminated\n\
+             PORT=9000\n",
+        )
+        .unwrap();
+        std::fs::write(&new, "BIND_ADDRESS=0.0.0.0\nPORT=8140\n").unwrap();
+
+        smart_merge_env(&old, &new, &dest).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&dest).unwrap(),
+            "# BIND_ADDRESS=0.0.0.0\nPORT=9000\n"
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 
