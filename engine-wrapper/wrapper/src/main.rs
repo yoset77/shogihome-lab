@@ -28,7 +28,7 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 use tokio::task::JoinSet;
@@ -47,6 +47,50 @@ use crate::relay::{handle_connection, RelayContext};
 
 /// Graceful-shutdown deadline for live sessions (matches Node's 10s).
 const SHUTDOWN_DEADLINE: Duration = Duration::from_secs(10);
+const ACCEPT_ERROR_INITIAL_BACKOFF: Duration = Duration::from_millis(50);
+const ACCEPT_ERROR_MAX_BACKOFF: Duration = Duration::from_secs(1);
+const ACCEPT_ERROR_LOG_INTERVAL: Duration = Duration::from_secs(5);
+
+struct AcceptErrorState {
+    consecutive: u32,
+    suppressed: u64,
+    last_log: Option<Instant>,
+}
+
+impl AcceptErrorState {
+    fn new() -> Self {
+        Self {
+            consecutive: 0,
+            suppressed: 0,
+            last_log: None,
+        }
+    }
+
+    fn record_success(&mut self) {
+        self.consecutive = 0;
+    }
+
+    /// Returns the retry delay and, when a log should be emitted, the number
+    /// of errors suppressed since the previous log entry.
+    fn record_error(&mut self, now: Instant) -> (Duration, Option<u64>) {
+        self.consecutive = self.consecutive.saturating_add(1);
+        let shift = self.consecutive.saturating_sub(1).min(5);
+        let delay = ACCEPT_ERROR_INITIAL_BACKOFF
+            .saturating_mul(1u32 << shift)
+            .min(ACCEPT_ERROR_MAX_BACKOFF);
+        let should_log = match self.last_log {
+            Some(last) => now.duration_since(last) >= ACCEPT_ERROR_LOG_INTERVAL,
+            None => true,
+        };
+        if should_log {
+            self.last_log = Some(now);
+            (delay, Some(std::mem::take(&mut self.suppressed)))
+        } else {
+            self.suppressed = self.suppressed.saturating_add(1);
+            (delay, None)
+        }
+    }
+}
 
 fn print_usage() {
     eprintln!(
@@ -224,6 +268,7 @@ async fn async_main(
     let limits = ConnectionLimits::new();
     let mut rejected = 0u64;
     let mut last_rejection_log = tokio::time::Instant::now();
+    let mut accept_errors = AcceptErrorState::new();
     loop {
         tokio::select! {
             biased;
@@ -231,6 +276,7 @@ async fn async_main(
             _ = sessions.join_next(), if !sessions.is_empty() => {},
             accepted = listener.accept() => match accepted {
                 Ok((stream, _)) => {
+                    accept_errors.record_success();
                     let Some(permit) = limits.try_accept() else {
                         drop(stream);
                         rejected = rejected.saturating_add(1);
@@ -247,7 +293,20 @@ async fn async_main(
                     });
                 }
                 Err(e) => {
-                    log::warn_compat(&format!("accept failed: {e}"));
+                    let (delay, suppressed) = accept_errors.record_error(Instant::now());
+                    if let Some(suppressed) = suppressed {
+                        let suffix = if suppressed == 0 {
+                            String::new()
+                        } else {
+                            format!(" ({suppressed} earlier errors suppressed)")
+                        };
+                        log::warn_compat(&format!("accept failed: {e}{suffix}"));
+                    }
+                    tokio::select! {
+                        biased;
+                        _ = &mut shutdown_signal => break,
+                        _ = tokio::time::sleep(delay) => {}
+                    }
                 }
             },
         }
@@ -269,6 +328,43 @@ async fn drain_sessions(sessions: &mut JoinSet<()>, deadline: Duration) -> ExitC
     // Wait for cancellation to drop every owned engine and kill its tree.
     sessions.shutdown().await;
     ExitCode::FAILURE
+}
+
+#[cfg(test)]
+mod accept_error_tests {
+    use super::*;
+
+    #[test]
+    fn accept_errors_back_off_and_rate_limit_logs() {
+        let mut state = AcceptErrorState::new();
+        let start = Instant::now();
+
+        assert_eq!(
+            state.record_error(start),
+            (Duration::from_millis(50), Some(0))
+        );
+        assert_eq!(
+            state.record_error(start + Duration::from_millis(10)),
+            (Duration::from_millis(100), None)
+        );
+        assert_eq!(
+            state.record_error(start + Duration::from_secs(5)),
+            (Duration::from_millis(200), Some(1))
+        );
+        for _ in 0..10 {
+            state.record_error(start + Duration::from_secs(5));
+        }
+        assert_eq!(
+            state.record_error(start + Duration::from_secs(11)),
+            (Duration::from_secs(1), Some(10))
+        );
+
+        state.record_success();
+        assert_eq!(
+            state.record_error(start + Duration::from_secs(20)),
+            (Duration::from_millis(50), Some(0))
+        );
+    }
 }
 
 async fn wait_for_signal() {
