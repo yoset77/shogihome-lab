@@ -6,6 +6,7 @@ import { t } from "@/common/i18n";
 import FileMenu from "@/renderer/view/menu/FileMenu.vue";
 import MobileGameMenu from "@/renderer/view/menu/MobileGameMenu.vue";
 import { useFileSaveStore } from "@/renderer/store/fileSave";
+import { uninstallHotKeyForDialog } from "@/renderer/devices/hotkey";
 import { Record } from "tsshogi";
 
 const { useStore, isMobileWebApp, pwaUpdate } = vi.hoisted(() => ({
@@ -174,6 +175,20 @@ describe("FileMenu mate search", () => {
     expect(wrapper.findComponent(MobileGameMenu).exists()).toBe(true);
     expect(wrapper.emitted("close")).toBeUndefined();
   });
+
+  it.each([t.game, t.addSpecialMove])(
+    "releases the menu hotkeys before showing the %s submenu",
+    async (label) => {
+      const wrapper = mountMenu();
+      const dialog = wrapper.find("dialog").element;
+      const button = wrapper.findAll("button").find((button) => button.text() === label)!;
+      vi.mocked(uninstallHotKeyForDialog).mockClear();
+
+      await button.trigger("click");
+
+      expect(uninstallHotKeyForDialog).toHaveBeenCalledWith(dialog);
+    },
+  );
 
   it("closes the menu before waiting for a server destination and saves only on confirmation", async () => {
     const wrapper = mountMenu();
