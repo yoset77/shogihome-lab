@@ -43,14 +43,22 @@ export function uninstallHotKeyElement(target: HTMLElement) {
   uninstall(target);
 }
 
+function findHotKeyTargets(elem: HTMLElement): HTMLElement[] {
+  // Nested dialogs register their own hotkeys.
+  const owner = elem.closest("dialog");
+  return Array.from(elem.querySelectorAll<HTMLElement>("[data-hotkey]")).filter(
+    (target) => target.closest("dialog") === owner,
+  );
+}
+
 function installHotKey(elem: HTMLElement) {
-  for (const target of elem.querySelectorAll<HTMLElement>("[data-hotkey]")) {
+  for (const target of findHotKeyTargets(elem)) {
     installHotKeyElement(target);
   }
 }
 
 function uninstallHotKey(elem: HTMLElement) {
-  for (const target of elem.querySelectorAll<HTMLElement>("[data-hotkey]")) {
+  for (const target of findHotKeyTargets(elem)) {
     uninstallHotKeyElement(target);
   }
 }
@@ -81,7 +89,10 @@ export function uninstallHotKeyForMainWindow(elem: HTMLElement) {
   }
 }
 
-export function installHotKeyForDialog(elem: HTMLElement) {
+export function installHotKeyForDialog(elem: HTMLElement | null | undefined) {
+  if (!elem || dialogElements.includes(elem)) {
+    return;
+  }
   // ダイアログが他に無ければメイン画面のホットキーを無効にする。
   // ダイアログが他にあれば、そのダイアログのホットキーを無効にする。
   if (dialogElements.length === 0) {
@@ -97,17 +108,21 @@ export function installHotKeyForDialog(elem: HTMLElement) {
   dialogElements.push(elem);
 }
 
-export function uninstallHotKeyForDialog(elem: HTMLElement) {
-  // 対象の要素をリストから除外する。
-  for (let i = 0; i < dialogElements.length; i++) {
-    if (dialogElements[i] === elem) {
-      dialogElements.splice(i, 1);
-      if (i === dialogElements.length) {
-        uninstallHotKey(elem);
-      }
-      break;
-    }
+export function uninstallHotKeyForDialog(elem: HTMLElement | null | undefined) {
+  if (!elem) {
+    return;
   }
+  const index = dialogElements.indexOf(elem);
+  if (index < 0) {
+    return;
+  }
+  const wasTop = index === dialogElements.length - 1;
+  dialogElements.splice(index, 1);
+  if (!wasTop) {
+    return;
+  }
+  // 対象のDOMツリーに含まれる要素のホットキーを無効にする。
+  uninstallHotKey(elem);
   // ダイアログが他に無ければメイン画面のホットキーを有効にする。
   // ダイアログが他にあれば、そのダイアログのホットキーを有効にする。
   if (dialogElements.length === 0) {

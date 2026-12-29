@@ -270,6 +270,10 @@ const isSpecialMoveMenuVisible = ref(false);
 const onClose = () => {
   emit("close");
 };
+const releaseDialogHotKey = () => {
+  // Release before v-if detaches the dialog and clears the template ref.
+  uninstallHotKeyForDialog(dialog.value);
+};
 const onUpdate = () => {
   // Reopen the notice after this modal dialog closes so the safety checks apply.
   emit("close");
@@ -292,6 +296,7 @@ const onGame = () => {
     emit("close");
     return;
   }
+  releaseDialogHotKey();
   isGameMenuVisible.value = true;
 };
 const onStopGame = () => {
@@ -500,6 +505,7 @@ const onPasteMergeToCurrent = () => {
   emit("close");
 };
 const onAddSpecialMove = () => {
+  releaseDialogHotKey();
   isSpecialMoveMenuVisible.value = true;
 };
 const onAppSettings = () => {
