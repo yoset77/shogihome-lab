@@ -27,6 +27,17 @@ pub struct SessionLock {
     pub config_dir: PathBuf,
 }
 
+#[cfg(unix)]
+impl Drop for SessionLock {
+    fn drop(&mut self) {
+        use std::os::unix::io::AsRawFd;
+        // A forked child can briefly keep this descriptor open, so explicitly
+        // unlock the shared open file description instead of relying on close.
+        // SAFETY: flock on our own open file descriptor releases this lock without memory unsafety.
+        let _ = unsafe { libc::flock(self._file.as_raw_fd(), libc::LOCK_UN) };
+    }
+}
+
 /// Lock file name inside the configuration directory.
 pub const LOCK_FILE_NAME: &str = ".engines.lock";
 
@@ -152,6 +163,25 @@ mod tests {
                 .contains("another engine config editor session"),
             "{err}"
         );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn releases_lock_while_an_inherited_descriptor_stays_open() {
+        use std::os::unix::io::AsRawFd;
+        let dir = unique_dir("inherited-fd");
+        let config = dir.join("cfg");
+        let lock = acquire(&config).expect("first acquire must succeed");
+        let duplicate = unsafe { libc::dup(lock._file.as_raw_fd()) };
+        assert!(duplicate >= 0);
+        drop(lock);
+        let reacquired =
+            acquire(&config).expect("re-acquire while an inherited descriptor is open");
+        drop(reacquired);
+        unsafe {
+            libc::close(duplicate);
+        }
         std::fs::remove_dir_all(&dir).ok();
     }
 
