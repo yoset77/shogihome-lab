@@ -3,8 +3,19 @@
 //! lock also excludes migration from startup and restart.
 
 use std::collections::HashMap;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard, TryLockError};
+
+trait MutexExt<T> {
+    fn lock_recover(&self) -> MutexGuard<'_, T>;
+}
+
+impl<T> MutexExt<T> for Mutex<T> {
+    fn lock_recover(&self) -> MutexGuard<'_, T> {
+        self.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
 
 use crate::error::LauncherError;
 use crate::service::{self, RunningService, ServicePlan};
@@ -28,15 +39,36 @@ impl Controller {
     }
 
     pub fn status(&self) -> StatusSnapshot {
-        self.supervisor.lock().unwrap().snapshot()
+        self.supervisor.lock_recover().snapshot()
+    }
+
+    fn recover_after_panic(&self) {
+        service::stop_all(&mut self.services.lock_recover());
+        let mut supervisor = self.supervisor.lock_recover();
+        if matches!(
+            supervisor.state(),
+            SupervisorState::Starting | SupervisorState::Stopping
+        ) {
+            let generation = supervisor.generation();
+            supervisor.complete(generation, false);
+        }
     }
 
     pub fn start(
         &self,
         plan: impl FnOnce() -> Result<ServicePlan, LauncherError>,
     ) -> Result<u64, LauncherError> {
-        let _operation = self.operation.lock().unwrap();
-        self.start_inner(plan)
+        let _operation = self.operation.lock_recover();
+        match catch_unwind(AssertUnwindSafe(|| self.start_inner(plan))) {
+            Ok(result) => result,
+            Err(payload) => {
+                self.recover_after_panic();
+                Err(LauncherError::msg(format!(
+                    "service startup failed unexpectedly: {}",
+                    panic_message(payload)
+                )))
+            }
+        }
     }
 
     fn start_inner(
@@ -48,14 +80,13 @@ impl Controller {
         }
         let generation = self
             .supervisor
-            .lock()
-            .unwrap()
+            .lock_recover()
             .request(SupervisorRequest::Start)
             .ok_or("already running")?;
         let result = (|| {
             let plan = plan()?;
             crate::logs::rotate_logs(&plan.log_dir)?;
-            let mut services = self.services.lock().unwrap();
+            let mut services = self.services.lock_recover();
             for spec in &plan.specs {
                 if self.quitting.load(Ordering::SeqCst) {
                     return Err("startup cancelled".into());
@@ -66,8 +97,7 @@ impl Controller {
                     }
                     Err(error) => {
                         self.supervisor
-                            .lock()
-                            .unwrap()
+                            .lock_recover()
                             .service_failed(generation, &spec.name);
                         return Err(LauncherError::msg(format!("{}: {error}", spec.name)));
                     }
@@ -80,14 +110,14 @@ impl Controller {
                 || self.quitting.load(Ordering::SeqCst),
             ) {
                 Ok(()) => {
-                    let mut supervisor = self.supervisor.lock().unwrap();
+                    let mut supervisor = self.supervisor.lock_recover();
                     for name in services.keys() {
                         supervisor.service_ready(generation, name);
                     }
                     Ok(())
                 }
                 Err(failed) => {
-                    let mut supervisor = self.supervisor.lock().unwrap();
+                    let mut supervisor = self.supervisor.lock_recover();
                     for name in &failed {
                         supervisor.service_failed(generation, name);
                     }
@@ -96,17 +126,16 @@ impl Controller {
             }
         })();
         if result.is_err() {
-            service::stop_all(&mut self.services.lock().unwrap());
+            service::stop_all(&mut self.services.lock_recover());
         }
         self.supervisor
-            .lock()
-            .unwrap()
+            .lock_recover()
             .complete(generation, result.is_ok());
         result.map(|()| generation)
     }
 
     pub fn stop(&self) -> Result<(), LauncherError> {
-        let _operation = self.operation.lock().unwrap();
+        let _operation = self.operation.lock_recover();
         self.stop_inner()
     }
 
@@ -116,12 +145,11 @@ impl Controller {
         }
         let generation = self
             .supervisor
-            .lock()
-            .unwrap()
+            .lock_recover()
             .request(SupervisorRequest::Stop)
             .ok_or("cannot stop")?;
-        service::stop_all(&mut self.services.lock().unwrap());
-        self.supervisor.lock().unwrap().complete(generation, true);
+        service::stop_all(&mut self.services.lock_recover());
+        self.supervisor.lock_recover().complete(generation, true);
         Ok(())
     }
 
@@ -129,10 +157,21 @@ impl Controller {
         &self,
         plan: impl FnOnce() -> Result<ServicePlan, LauncherError>,
     ) -> Result<u64, LauncherError> {
-        let _operation = self.operation.lock().unwrap();
-        self.stop_inner()?;
-        std::thread::sleep(service::RESTART_SETTLE);
-        self.start_inner(plan)
+        let _operation = self.operation.lock_recover();
+        match catch_unwind(AssertUnwindSafe(|| {
+            self.stop_inner()?;
+            std::thread::sleep(service::RESTART_SETTLE);
+            self.start_inner(plan)
+        })) {
+            Ok(result) => result,
+            Err(payload) => {
+                self.recover_after_panic();
+                Err(LauncherError::msg(format!(
+                    "service restart failed unexpectedly: {}",
+                    panic_message(payload)
+                )))
+            }
+        }
     }
 
     /// Persist `.env` settings while holding the same operation lock that
@@ -146,33 +185,34 @@ impl Controller {
         paths: &crate::settings::EnvPaths,
         server_program: &std::path::Path,
     ) -> Result<(), LauncherError> {
-        let _operation = self.operation.lock().unwrap();
+        let _operation = self.operation.lock_recover();
         crate::settings::save_with_program(values, paths, Some(server_program))
     }
 
     pub fn quit(&self) {
         self.quitting.store(true, Ordering::SeqCst);
-        let _operation = self.operation.lock().unwrap();
+        let _operation = self.operation.lock_recover();
         let generation = self
             .supervisor
-            .lock()
-            .unwrap()
+            .lock_recover()
             .request(SupervisorRequest::Quit);
-        service::stop_all(&mut self.services.lock().unwrap());
+        service::stop_all(&mut self.services.lock_recover());
         if let Some(generation) = generation {
-            self.supervisor.lock().unwrap().complete(generation, true);
+            self.supervisor.lock_recover().complete(generation, true);
         }
     }
 
     /// Poll on a background timer; never wait behind startup or shutdown.
     pub fn check_health(&self) {
-        let Ok(_operation) = self.operation.try_lock() else {
-            return;
+        let _operation = match self.operation.try_lock() {
+            Ok(guard) => guard,
+            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(TryLockError::WouldBlock) => return,
         };
         if self.status().state != SupervisorState::Running {
             return;
         }
-        let mut services = self.services.lock().unwrap();
+        let mut services = self.services.lock_recover();
         let failed: Vec<String> = services
             .iter_mut()
             .filter_map(|(name, service)| match service.child.try_wait() {
@@ -181,7 +221,7 @@ impl Controller {
             })
             .collect();
         if !failed.is_empty() {
-            self.supervisor.lock().unwrap().runtime_failure(&failed);
+            self.supervisor.lock_recover().runtime_failure(&failed);
             service::stop_all(&mut services);
         }
     }
@@ -190,7 +230,7 @@ impl Controller {
         &self,
         action: impl FnOnce() -> Result<T, LauncherError>,
     ) -> Result<T, LauncherError> {
-        let _operation = self.operation.lock().unwrap();
+        let _operation = self.operation.lock_recover();
         if !matches!(
             self.status().state,
             SupervisorState::Stopped | SupervisorState::Failed
@@ -204,7 +244,21 @@ impl Controller {
 
 impl Drop for Controller {
     fn drop(&mut self) {
-        service::stop_all(self.services.get_mut().unwrap());
+        service::stop_all(
+            self.services
+                .get_mut()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()),
+        );
+    }
+}
+
+fn panic_message(payload: Box<dyn std::any::Any + Send>) -> String {
+    if let Some(message) = payload.downcast_ref::<&str>() {
+        (*message).to_string()
+    } else if let Some(message) = payload.downcast_ref::<String>() {
+        message.clone()
+    } else {
+        "unknown panic".to_string()
     }
 }
 
@@ -406,6 +460,50 @@ mod tests {
         let wrapper_env = std::fs::read_to_string(dir.join("engine-wrapper").join(".env")).unwrap();
         assert!(server_env.contains("locked-test-token-at-least-32-characters"));
         assert!(wrapper_env.contains("locked-test-token-at-least-32-characters"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn recovers_from_a_poisoned_operation_lock() {
+        let controller = Controller::new(&["server", "wrapper"]);
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _operation = controller.operation.lock().unwrap();
+            panic!("poison operation lock");
+        }));
+        assert!(result.is_err());
+        assert_eq!(controller.while_stopped(|| Ok(42)).unwrap(), 42);
+        assert_eq!(controller.status().state, SupervisorState::Stopped);
+        controller.stop().unwrap();
+    }
+
+    #[test]
+    fn start_panic_stops_children_and_marks_failed() {
+        let dir = fixture("start-panic");
+        let controller = Controller::new(&["server", "wrapper"]);
+        let service_plan = plan(&dir, false).unwrap();
+        let log_dir = service_plan.log_dir.clone();
+        let svc = service::spawn_service(&service_plan.specs[0], &log_dir).unwrap();
+        #[cfg(target_os = "linux")]
+        let pid = svc.pid;
+        controller
+            .services
+            .lock()
+            .unwrap()
+            .insert(svc.name.clone(), svc);
+
+        let error = controller
+            .start(|| -> Result<ServicePlan, LauncherError> { panic!("startup panic") })
+            .unwrap_err();
+        assert!(error.to_string().contains("startup panic"));
+        assert_eq!(controller.status().state, SupervisorState::Failed);
+        assert!(controller.services.lock().unwrap().is_empty());
+        #[cfg(target_os = "linux")]
+        assert!(!std::path::Path::new(&format!("/proc/{pid}")).exists());
+
+        controller.start(|| plan(&dir, true)).unwrap();
+        assert_eq!(controller.status().state, SupervisorState::Running);
+        controller.stop().unwrap();
+        assert_eq!(controller.status().state, SupervisorState::Stopped);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
