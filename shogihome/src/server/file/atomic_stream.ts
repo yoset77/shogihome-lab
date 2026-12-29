@@ -111,13 +111,20 @@ export async function writeStreamAtomic(
       throw streamError;
     }
     // Ensure the temporary file is fully flushed before publishing.
-    if (stream && !stream.destroyed) {
-      if (!stream.writableEnded) {
+    if (stream) {
+      if (!stream.writableEnded && !stream.destroyed) {
         stream.end();
       }
       await finished(stream);
+      if (streamError) {
+        throw streamError;
+      }
     }
     await beforePublish?.(tempFilePath);
+    // A stream error observed during publication preparation must not publish the file.
+    if (streamError) {
+      throw streamError;
+    }
     if (overwrite === false) {
       // The early check avoids wasted work; link still protects against racing writers.
       await fs.promises.link(tempFilePath, resolvedPath);

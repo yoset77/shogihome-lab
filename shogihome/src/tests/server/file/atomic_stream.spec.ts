@@ -22,10 +22,20 @@ describe("file/atomic_stream", () => {
     const handlerBlocked = new Promise<void>((resolve) => {
       releaseHandler = resolve;
     });
+    let handlerStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      handlerStarted = resolve;
+    });
+    let errorObserved!: () => void;
+    const errored = new Promise<void>((resolve) => {
+      errorObserved = resolve;
+    });
     let outcome: "pending" | "resolved" | "rejected" = "pending";
 
     const result = writeStreamAtomic(outputPath, async (stream) => {
-      setTimeout(() => stream.destroy(new Error("stream failed")), 0);
+      stream.once("error", () => errorObserved());
+      handlerStarted();
+      stream.destroy(new Error("stream failed"));
       await handlerBlocked;
     }).then(
       () => {
@@ -35,12 +45,41 @@ describe("file/atomic_stream", () => {
         outcome = "rejected";
       },
     );
-    await new Promise((resolve) => setTimeout(resolve, 25));
+    await started;
+    await errored;
+    // Let the rejection branch reach its wait on the blocked handler.
+    await new Promise((resolve) => setImmediate(resolve));
 
     expect(outcome).toBe("pending");
     releaseHandler();
     await result;
     expect(outcome).toBe("rejected");
+  });
+
+  it("does not publish when a stream error is observed before publication", async () => {
+    const outputPath = path.join(rootDir, "result.sfen");
+    fs.writeFileSync(outputPath, "old");
+    let capturedStream!: fs.WriteStream;
+    const lateError = new Error("late stream failure");
+
+    await expect(
+      writeStreamAtomic(
+        outputPath,
+        async (stream) => {
+          capturedStream = stream;
+          stream.end("new");
+          await finished(stream);
+        },
+        {
+          beforePublish: async () => {
+            capturedStream.emit("error", lateError);
+          },
+        },
+      ),
+    ).rejects.toBe(lateError);
+
+    expect(fs.readFileSync(outputPath, "utf8")).toBe("old");
+    expect(fs.readdirSync(rootDir)).toEqual(["result.sfen"]);
   });
 
   it("does not replace an existing file when overwrite is disabled", async () => {
