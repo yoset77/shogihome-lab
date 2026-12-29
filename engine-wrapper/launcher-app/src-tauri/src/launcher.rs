@@ -271,7 +271,7 @@ pub async fn get_pc_url(
     let st = state(&handle);
     let env_path = st.paths.env_paths().server;
     let server_program = st.paths.server_program();
-    let parent = std::env::vars().collect();
+    let parent = service::parent_env().map_err(|e| e.to_string())?;
     let urls = tauri::async_runtime::spawn_blocking(move || {
         let file = server_env::load_server_env(&env_path, &server_program)?;
         Ok::<_, LauncherError>(network::access_urls_from_env(

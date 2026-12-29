@@ -36,6 +36,37 @@ pub const WRAPPER_ENV_FORWARD: &[&str] = &[
     "WRAPPER_ACCESS_TOKEN",
     "ENGINE_HIGH_QOS",
 ];
+
+/// Environment variables read by the supervised server, wrapper, or launcher.
+const CONFIG_ENV_KEYS: &[&str] = &[
+    "PORT",
+    "BIND_ADDRESS",
+    "REMOTE_ENGINE_HOST",
+    "REMOTE_ENGINE_PORT",
+    "ENGINE_CONNECTION_PROTECTION_TIMEOUT",
+    "GAME_DETACHED_TTL_MINUTES",
+    "ALLOWED_ORIGINS",
+    "DISABLE_AUTO_ALLOWED_ORIGINS",
+    "TRUST_PROXY",
+    "WRAPPER_ACCESS_TOKEN",
+    "LISTEN_PORT",
+    "ENGINE_HIGH_QOS",
+    "ALLOWED_FETCH_DOMAINS",
+    "KIFU_DIR",
+    "KIFU_DIR_USE_POLLING",
+    "ANALYSIS_DB_MIN_DEPTH",
+    "ONTHEFLY_THRESHOLD_MB",
+    "SBK_ONTHEFLY_THRESHOLD_MB",
+    "KIFU_UPLOAD_MAX_MB",
+    "BOOK_UPLOAD_MAX_MB",
+    "FILE_UPLOAD_MAX_CONCURRENCY",
+    "BOOK_SESSION_IDLE_TIMEOUT_MINUTES",
+    "VISION_ENABLED",
+    "VISION_MAX_IMAGE_MB",
+    "VISION_TIMEOUT_MS",
+    "SHOGIHOME_BASE_PATH",
+    "ORT_WASM_PATH",
+];
 /// UI-level delay after stop before ports are reused (matches restart's 1s).
 pub const RESTART_SETTLE: Duration = Duration::from_secs(1);
 
@@ -63,6 +94,46 @@ pub struct ServicePlan {
     pub log_dir: PathBuf,
 }
 
+fn is_config_env_key(key: &str) -> bool {
+    CONFIG_ENV_KEYS.iter().any(|candidate| {
+        if cfg!(windows) {
+            key.eq_ignore_ascii_case(candidate)
+        } else {
+            key == *candidate
+        }
+    })
+}
+
+/// Collect the parent process environment, rejecting non-UTF-8 values for
+/// configuration keys while ignoring unrelated invalid entries.
+pub fn parent_env() -> Result<HashMap<String, String>, LauncherError> {
+    collect_parent_env(std::env::vars_os())
+}
+
+fn collect_parent_env<I>(vars: I) -> Result<HashMap<String, String>, LauncherError>
+where
+    I: IntoIterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
+{
+    let mut env = HashMap::new();
+    for (key, value) in vars {
+        let Ok(key) = key.into_string() else {
+            continue;
+        };
+        match value.into_string() {
+            Ok(value) => {
+                env.insert(key, value);
+            }
+            Err(_) if is_config_env_key(&key) => {
+                return Err(LauncherError::msg(format!(
+                    "environment variable {key} is not valid UTF-8"
+                )));
+            }
+            Err(_) => {}
+        }
+    }
+    Ok(env)
+}
+
 /// Build one configuration snapshot for both spawning and readiness checks.
 ///
 /// The server `.env` is resolved with Node's `parseEnv` (via
@@ -73,7 +144,7 @@ pub struct ServicePlan {
 /// `loadEnvFile` (server) and the standalone wrapper precedence
 /// (CLI > env > file).
 pub fn portable_services(root: &Path) -> Result<ServicePlan, LauncherError> {
-    let parent: HashMap<String, String> = std::env::vars().collect();
+    let parent = parent_env()?;
     portable_services_with_env(root, &parent)
 }
 
@@ -357,6 +428,41 @@ pub fn stop_all_with_timeout(services: &mut HashMap<String, RunningService>, tim
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn parent_env_skips_non_utf8_entries() {
+        use std::ffi::OsString;
+        use std::os::unix::ffi::OsStringExt;
+        let vars = vec![
+            (OsString::from("GOOD"), OsString::from("value")),
+            (
+                OsString::from_vec(vec![b'K', 0xff]),
+                OsString::from("value"),
+            ),
+            (
+                OsString::from("BAD_VALUE"),
+                OsString::from_vec(vec![b'V', 0xff]),
+            ),
+        ];
+        assert_eq!(
+            collect_parent_env(vars).unwrap(),
+            HashMap::from([("GOOD".to_string(), "value".to_string())])
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn parent_env_rejects_non_utf8_config_values() {
+        use std::ffi::OsString;
+        use std::os::unix::ffi::OsStringExt;
+        let vars = vec![(
+            OsString::from("PORT"),
+            OsString::from_vec(vec![b'9', b'0', 0xff]),
+        )];
+        let error = collect_parent_env(vars).unwrap_err();
+        assert!(error.to_string().contains("PORT"));
+    }
 
     fn test_spec(name: &str, dir: &Path) -> ServiceSpec {
         // Python is available on all desktop CI runners, unlike POSIX sleep.
