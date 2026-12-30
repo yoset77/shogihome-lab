@@ -695,12 +695,13 @@ export class GameController {
       return;
     }
     // Only a completed legal move earns the next turn's increment.
-    this.getActiveClock().finishTurn();
+    const moverClock = this.getActiveClock();
+    const elapsedMs = moverClock.finishTurn();
     // 指し手を追加して局面を進める。
     this.recordManager.appendMove({
       move,
       moveOption: { ignoreValidation: true },
-      elapsedMs: this.getActiveClock().elapsedMs,
+      elapsedMs,
     });
     if (this.turnCheckpoint) {
       this.moveHistory.push(this.turnCheckpoint);

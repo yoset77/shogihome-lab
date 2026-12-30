@@ -1,4 +1,12 @@
-import { InitialPositionType, Move, RecordMetadataKey, SpecialMoveType } from "tsshogi";
+import {
+  ImmutablePosition,
+  InitialPositionType,
+  Move,
+  RecordMetadataKey,
+  SpecialMoveType,
+} from "tsshogi";
+import type { TimeStates } from "@/common/game/time";
+import type { SearchHandler } from "@/common/game/player";
 import { Clock } from "@/server/game/clock";
 import {
   calculateGameStatistics,
@@ -50,9 +58,10 @@ function invoke(
   playerBuilder: PlayerBuilder,
   assert: (gameResults: GameResults, specialMoveType: SpecialMoveType) => void,
   interrupt?: (manager: GameManager) => void,
+  now: () => number = () => 0,
 ) {
   return new Promise<void>((resolve, reject) => {
-    const manager = new GameManager(recordManager, new Clock(() => 0), new Clock(() => 0))
+    const manager = new GameManager(recordManager, new Clock(now), new Clock(now))
       .on("gameEnd", (gameResults, specialMoveType) => {
         try {
           assert(gameResults, specialMoveType);
@@ -834,6 +843,65 @@ describe("store/game", () => {
         expect(recordManager.record.usi).toBe("position startpos moves 7g7f 3c3d 2g2f 8c8d");
         expect(mockHandlers.onError).not.toBeCalled();
       },
+    );
+  });
+
+  it("GameManager/maxMoves/elapsedTime", () => {
+    // 特殊終局ノードに、前手の消費時間が重複記録されないこと。
+    let now = 0;
+    const mockBlackPlayer = createMockPlayer({
+      "position startpos": { usi: "7g7f" },
+      "position startpos moves 7g7f 3c3d": { usi: "2g2f" },
+    });
+    const mockWhitePlayer = createMockPlayer({
+      "position startpos moves 7g7f": { usi: "3c3d" },
+      "position startpos moves 7g7f 3c3d 2g2f": { usi: "8c8d" },
+    });
+    for (const player of [mockBlackPlayer, mockWhitePlayer]) {
+      const original = player.startSearch.getMockImplementation()!;
+      player.startSearch.mockImplementation(
+        (
+          position: ImmutablePosition,
+          usi: string,
+          timeStates: TimeStates,
+          handler: SearchHandler,
+        ) =>
+          original(position, usi, timeStates, {
+            ...handler,
+            onStart: () => {
+              handler.onStart?.();
+              now += 1234;
+            },
+          }),
+      );
+    }
+    const mockPlayerBuilder = createMockPlayerBuilder({
+      [playerURI01]: mockBlackPlayer,
+      [playerURI02]: mockWhitePlayer,
+    });
+    const mockHandlers = createMockHandlers();
+    const recordManager = new RecordManager();
+
+    return invoke(
+      recordManager,
+      mockHandlers,
+      {
+        ...gameSettings10m30s,
+        maxMoves: 4,
+      },
+      mockPlayerBuilder,
+      (gameResults, specialMoveType) => {
+        expect(specialMoveType).toBe(SpecialMoveType.IMPASS);
+        expect(recordManager.record.usi).toBe("position startpos moves 7g7f 3c3d 2g2f 8c8d");
+        // moves[0] はルート、moves[1..4] は着手、moves[5] は特殊終局ノード。
+        expect(recordManager.record.moves.slice(1, 5).map((move) => move.elapsedMs)).toEqual([
+          1234, 1234, 1234, 1234,
+        ]);
+        expect(recordManager.record.moves[5].elapsedMs).toBe(0);
+        expect(mockHandlers.onError).not.toBeCalled();
+      },
+      undefined,
+      () => now,
     );
   });
 
