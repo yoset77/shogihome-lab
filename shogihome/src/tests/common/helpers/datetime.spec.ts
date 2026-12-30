@@ -1,4 +1,9 @@
-import { getDateString, getDateTimeString, getDateTimeStringMs } from "@/common/helpers/datetime";
+import {
+  getDateOnlyString,
+  getDateString,
+  getDateTimeString,
+  getDateTimeStringMs,
+} from "@/common/helpers/datetime";
 
 describe("helpers/datetime", () => {
   it("getDateTimeString", async () => {
@@ -25,5 +30,13 @@ describe("helpers/datetime", () => {
     expect(getDateTimeStringMs(new Date(1714966496007))).toMatch(
       /^2024\/05\/0[56] [0-9]{2}:[0-9]{2}:56.007$/, // zero padding
     );
+  });
+
+  it("getDateOnlyString", () => {
+    expect(getDateOnlyString("2024/01/02 12:34")).toBe("2024/01/02");
+    expect(getDateOnlyString("2024-1-2T12:34:00")).toBe("2024-1-2");
+    expect(getDateOnlyString("2024.01.02 12:34")).toBe("2024.01.02");
+    expect(getDateOnlyString(" 2024/01/02 ")).toBe("2024/01/02");
+    expect(getDateOnlyString("開催日未定")).toBe("開催日未定");
   });
 });
