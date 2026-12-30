@@ -21,3 +21,9 @@ export function getDateTimeString(date = new Date()): string {
 export function getDateTimeStringMs(date = new Date()): string {
   return getDateTimeString(date) + "." + String(date.getTime() % 1000).padStart(3, "0");
 }
+
+export function getDateOnlyString(datetime: string): string {
+  const trimmed = datetime.trim();
+  const match = /^(\d{4}[/\-.]\d{1,2}[/\-.]\d{1,2})(?=$|[T\s])/.exec(trimmed);
+  return match ? match[1] : trimmed;
+}

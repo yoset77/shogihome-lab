@@ -1,6 +1,6 @@
 import { flushPromises, shallowMount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Color, ImmutablePosition, PieceType, Record, importKIF } from "tsshogi";
+import { Color, ImmutablePosition, PieceType, Record, RecordMetadataKey, importKIF } from "tsshogi";
 import { readFileSync } from "node:fs";
 import { normalizeSfen } from "@/common/usi/sfen";
 import { computed, PropType } from "vue";
@@ -523,6 +523,7 @@ describe("KifuPreviewDialog", () => {
     await flushPromises();
 
     expect(wrapper.find(".preview-dialog").exists()).toBe(true);
+    expect(wrapper.get(".preview-dialog").classes()).toContain("mobile-preview");
     expect(wrapper.get(".board-view").classes()).not.toContain("desktop");
     expect(wrapper.get(".record-list").classes()).not.toContain("desktop");
     const boardView = wrapper.findComponent({ name: "BoardView" });
@@ -533,5 +534,123 @@ describe("KifuPreviewDialog", () => {
     expect(wrapper.find(".preview-dialog").classes()).toContain("preview-dialog-constrained");
     expect(wrapper.findAll(".mobile-controls button")).toHaveLength(6);
     expect(wrapper.find(".desktop-preview-actions").exists()).toBe(false);
+  });
+
+  it("keeps full date-time metadata on desktop", async () => {
+    parsedRecord.metadata.setStandardMetadata(RecordMetadataKey.START_DATETIME, "2024/01/02 12:34");
+    parsedRecord.metadata.setStandardMetadata(RecordMetadataKey.TITLE, "名人戦");
+    parsedRecord.metadata.setStandardMetadata(RecordMetadataKey.BLACK_NAME, "先手 太郎");
+    parsedRecord.metadata.setStandardMetadata(RecordMetadataKey.WHITE_NAME, "後手 花子");
+    const wrapper = mountDialog();
+    await flushPromises();
+
+    expect(wrapper.find(".mobile-metadata").exists()).toBe(false);
+    expect(wrapper.findAll(".metadata > .metadata-item")).toHaveLength(3);
+    expect(wrapper.get(".metadata").text()).toContain("2024/01/02 12:34");
+  });
+
+  it("omits the time from the date and keeps mobile metadata within two rows", async () => {
+    isMobileWebApp.mockReturnValue(true);
+    parsedRecord.metadata.setStandardMetadata(RecordMetadataKey.START_DATETIME, "2024/01/02 12:34");
+    parsedRecord.metadata.setStandardMetadata(RecordMetadataKey.TITLE, "第73期名人戦 順位戦 A級");
+    parsedRecord.metadata.setStandardMetadata(RecordMetadataKey.BLACK_NAME, "先手 太郎");
+    parsedRecord.metadata.setStandardMetadata(RecordMetadataKey.WHITE_NAME, "後手 花子");
+    const wrapper = mountDialog();
+    await flushPromises();
+
+    const rows = wrapper.findAll(".mobile-metadata .metadata-row");
+    expect(rows).toHaveLength(2);
+    expect(rows[0].text()).toContain("2024/01/02");
+    expect(rows[0].text()).not.toContain("12:34");
+    expect(rows[0].text()).toContain("第73期名人戦 順位戦 A級");
+    expect(rows[1].text()).toContain("先手 太郎 vs 後手 花子");
+    expect(wrapper.findAll(".metadata")).toHaveLength(1);
+  });
+
+  it("provides mobile file actions for opening and navigating preview targets", async () => {
+    isMobileWebApp.mockReturnValue(true);
+    const wrapper = mountDialog({
+      targets: [
+        { path: "games/first.kif" },
+        { path: "games/example.kif", matchedPly: 1 },
+        { path: "games/last.kif" },
+      ],
+      targetIndex: 1,
+    });
+    await flushPromises();
+
+    const filePath = wrapper.get(".file-path").element;
+    const actionGroup = wrapper.get(".mobile-file-actions").element;
+    expect(
+      filePath.compareDocumentPosition(actionGroup) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).not.toBe(0);
+
+    const actions = wrapper.findAll(".file-header .mobile-file-action");
+    expect(actions).toHaveLength(3);
+    expect(actions[0].attributes("disabled")).toBeUndefined();
+    expect(actions[1].attributes("disabled")).toBeUndefined();
+    expect(actions[2].attributes("disabled")).toBeUndefined();
+
+    await actions[0].trigger("click");
+    await actions[1].trigger("click");
+    await actions[2].trigger("click");
+
+    expect(wrapper.emitted("previous")).toHaveLength(1);
+    expect(wrapper.emitted("next")).toHaveLength(1);
+    expect(wrapper.emitted("open")).toHaveLength(1);
+    expect(wrapper.get(".file-path").text()).toBe("example.kif");
+  });
+
+  it("disables unavailable target navigation on mobile", async () => {
+    isMobileWebApp.mockReturnValue(true);
+    const wrapper = mountDialog({
+      targets: [{ path: "games/first.kif" }, { path: "games/example.kif" }],
+      targetIndex: 0,
+    });
+    await flushPromises();
+
+    const actions = wrapper.findAll(".file-header .mobile-file-action");
+    expect(actions).toHaveLength(3);
+    expect(actions[0].attributes("disabled")).toBeDefined();
+    expect(actions[1].attributes("disabled")).toBeUndefined();
+    expect(actions[2].attributes("disabled")).toBeUndefined();
+  });
+
+  it("shows only the open action on mobile when there is no target navigation", async () => {
+    isMobileWebApp.mockReturnValue(true);
+    const wrapper = mountDialog({ targets: [{ path: "games/example.kif" }] });
+    await flushPromises();
+
+    const actions = wrapper.findAll(".file-header .mobile-file-action");
+    expect(actions).toHaveLength(1);
+    expect(actions[0].classes()).toContain("open");
+    await actions[0].trigger("click");
+    expect(wrapper.emitted("open")).toHaveLength(1);
+    expect(wrapper.emitted("previous")).toBeUndefined();
+    expect(wrapper.emitted("next")).toBeUndefined();
+  });
+
+  it("disables mobile file actions until the record loads", async () => {
+    isMobileWebApp.mockReturnValue(true);
+    const pending = createDeferred<Uint8Array>();
+    openRecord.mockReturnValueOnce(pending.promise);
+    const wrapper = mountDialog({
+      targets: [{ path: "games/first.kif" }, { path: "games/example.kif" }],
+      targetIndex: 0,
+    });
+    await flushPromises();
+
+    let actions = wrapper.findAll(".file-header .mobile-file-action");
+    expect(actions).toHaveLength(3);
+    for (const action of actions) {
+      expect(action.attributes("disabled")).toBeDefined();
+    }
+
+    pending.resolve(new Uint8Array([1, 2, 3]));
+    await flushPromises();
+    actions = wrapper.findAll(".file-header .mobile-file-action");
+    expect(actions[0].attributes("disabled")).toBeDefined();
+    expect(actions[1].attributes("disabled")).toBeUndefined();
+    expect(actions[2].attributes("disabled")).toBeUndefined();
   });
 });

@@ -1,7 +1,47 @@
 <template>
   <DialogFrame :limited="isMobile" @cancel="onClose">
-    <div ref="contentRef" class="preview-dialog preview-dialog-constrained">
-      <div class="file-path" :title="path">{{ fileName }}</div>
+    <div
+      ref="contentRef"
+      class="preview-dialog preview-dialog-constrained"
+      :class="{ 'mobile-preview': isMobile }"
+    >
+      <div class="file-header">
+        <div class="file-path" :title="path">{{ fileName }}</div>
+        <div v-if="isMobile" class="mobile-file-actions">
+          <button
+            v-if="hasMultipleTargets"
+            class="mobile-file-action"
+            type="button"
+            :disabled="!record || !canGoPrevious"
+            :aria-label="t.previousKifu"
+            :title="t.previousKifu"
+            @click="onPrevious"
+          >
+            <Icon :icon="IconType.BACK" />
+          </button>
+          <button
+            v-if="hasMultipleTargets"
+            class="mobile-file-action"
+            type="button"
+            :disabled="!record || !canGoNext"
+            :aria-label="t.nextKifu"
+            :title="t.nextKifu"
+            @click="onNext"
+          >
+            <Icon :icon="IconType.NEXT" />
+          </button>
+          <button
+            class="mobile-file-action open"
+            type="button"
+            :disabled="!record"
+            :aria-label="t.open"
+            :title="t.open"
+            @click="onOpen"
+          >
+            {{ t.open }}
+          </button>
+        </div>
+      </div>
 
       <div v-if="loading" class="status-message">
         {{ t.loadingKifu }}
@@ -13,10 +53,27 @@
         </button>
       </div>
       <template v-else-if="record">
-        <div v-if="metadataItems.length > 0" class="metadata">
-          <span v-for="item in metadataItems" :key="item.label" class="metadata-item">
+        <div v-if="!isMobile && metadataItems.length > 0" class="metadata">
+          <span
+            v-for="item in metadataItems"
+            :key="item.kind"
+            class="metadata-item"
+            :class="`metadata-${item.kind}`"
+          >
             <span class="metadata-label">{{ item.label }}:</span> {{ item.value }}
           </span>
+        </div>
+        <div v-if="isMobile && mobileMetadataRows.length > 0" class="metadata mobile-metadata">
+          <div v-for="(row, rowIndex) in mobileMetadataRows" :key="rowIndex" class="metadata-row">
+            <span
+              v-for="item in row"
+              :key="item.kind"
+              class="metadata-item"
+              :class="`metadata-${item.kind}`"
+            >
+              <span class="metadata-label">{{ item.label }}:</span> {{ item.value }}
+            </span>
+          </div>
         </div>
         <div v-if="matchedPositionNotFound" class="match-warning">
           {{ t.matchedPositionNotFound }}
@@ -280,6 +337,7 @@ import {
   importRecordFromBuffer,
   type KifuPreviewTarget,
 } from "@/common/file/record";
+import { getDateOnlyString } from "@/common/helpers/datetime";
 import { getRecordTitleFromMetadata } from "@/common/helpers/metadata";
 import { useAppSettings } from "@/renderer/store/settings";
 import { useBusyState } from "@/renderer/store/busy";
@@ -337,6 +395,7 @@ const BOARD_LEFT_PADDING = 2;
 
 const shortcutKeys = computed(() => getRecordShortcutKeys(appSettings.recordShortcutKeys));
 const fileName = computed(() => props.path.split(/[\\/]/).pop() || props.path);
+const hasMultipleTargets = computed(() => (props.targets?.length ?? 0) > 1);
 const canGoPrevious = computed(() => (props.targetIndex ?? 0) > 0);
 const canGoNext = computed(() => {
   const targetIndex = props.targetIndex ?? 0;
@@ -351,24 +410,55 @@ const whitePlayerName = computed(() =>
   record.value ? getWhitePlayerName(record.value.metadata) : undefined,
 );
 
-const metadataItems = computed(() => {
-  const currentRecord = record.value;
-  if (!currentRecord) return [];
+type PreviewMetadataItem = {
+  kind: "date" | "title" | "players";
+  label: string;
+  value: string;
+};
 
-  const items: { label: string; value: string }[] = [];
-  const date =
+function isPreviewMetadataItem(item: PreviewMetadataItem | undefined): item is PreviewMetadataItem {
+  return item !== undefined;
+}
+
+const metadataDateItem = computed<PreviewMetadataItem | undefined>(() => {
+  const currentRecord = record.value;
+  if (!currentRecord) return undefined;
+  const rawDate =
     currentRecord.metadata.getStandardMetadata(RecordMetadataKey.START_DATETIME) ||
     currentRecord.metadata.getStandardMetadata(RecordMetadataKey.DATE);
+  if (!rawDate) return undefined;
+  const date = isMobile ? getDateOnlyString(rawDate) : rawDate;
+  return { kind: "date", label: t.gameDate, value: date };
+});
+
+const metadataTitleItem = computed<PreviewMetadataItem | undefined>(() => {
+  const currentRecord = record.value;
+  if (!currentRecord) return undefined;
   const title = getRecordTitleFromMetadata(currentRecord.metadata);
-  if (date) items.push({ label: t.gameDate, value: date });
-  if (title) items.push({ label: t.gameTitle, value: title });
-  if (blackPlayerName.value || whitePlayerName.value) {
-    items.push({
-      label: t.playerName,
-      value: `${blackPlayerName.value || "?"} vs ${whitePlayerName.value || "?"}`,
-    });
-  }
-  return items;
+  return title ? { kind: "title", label: t.gameTitle, value: title } : undefined;
+});
+
+const metadataPlayerItem = computed<PreviewMetadataItem | undefined>(() => {
+  if (!blackPlayerName.value && !whitePlayerName.value) return undefined;
+  return {
+    kind: "players",
+    label: t.playerName,
+    value: `${blackPlayerName.value || "?"} vs ${whitePlayerName.value || "?"}`,
+  };
+});
+
+const metadataItems = computed(() =>
+  [metadataDateItem.value, metadataTitleItem.value, metadataPlayerItem.value].filter(
+    isPreviewMetadataItem,
+  ),
+);
+
+const mobileMetadataRows = computed(() => {
+  const rows: PreviewMetadataItem[][] = [];
+  const firstRow = [metadataDateItem.value, metadataTitleItem.value].filter(isPreviewMetadataItem);
+  if (firstRow.length > 0) rows.push(firstRow);
+  if (metadataPlayerItem.value) rows.push([metadataPlayerItem.value]);
+  return rows;
 });
 
 function updateSize() {
@@ -622,14 +712,62 @@ onBeforeUnmount(() => {
   flex-direction: column;
 }
 
-.file-path {
+.file-header {
+  display: flex;
   flex-shrink: 0;
+  align-items: center;
+  gap: 4px;
   margin: 0 0 8px;
+}
+
+.file-path {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   color: var(--text-color-sub);
   font-size: 1.2em;
   text-overflow: ellipsis;
   text-align: left;
+  white-space: nowrap;
+}
+
+.mobile-preview .file-header {
+  min-height: 32px;
+  margin-bottom: 4px;
+}
+
+.mobile-preview .file-path {
+  font-size: 1em;
+}
+
+.mobile-file-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+
+.mobile-file-action {
+  display: inline-flex;
+  flex: none;
+  width: 36px;
+  height: 32px;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  padding: 0;
+}
+
+.mobile-file-action .icon {
+  width: auto;
+  height: 18px;
+}
+
+.mobile-file-action.open {
+  width: auto;
+  min-width: 40px;
+  padding: 0 8px;
+  font-size: 0.85rem;
   white-space: nowrap;
 }
 
@@ -664,6 +802,36 @@ onBeforeUnmount(() => {
 
 .metadata-label {
   color: var(--text-color);
+}
+
+.mobile-metadata {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  gap: 2px 8px;
+  margin-bottom: 4px;
+}
+
+.mobile-metadata .metadata-row {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.mobile-metadata .metadata-item {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mobile-metadata .metadata-date {
+  flex: none;
+  max-width: 100%;
+}
+
+.mobile-metadata .metadata-title,
+.mobile-metadata .metadata-players {
+  flex: 1 1 0;
 }
 
 .match-warning {
@@ -798,13 +966,15 @@ onBeforeUnmount(() => {
   :deep(> .frame.limited) {
     display: flex;
     height: 100%;
-    max-height: calc(100dvh - 2em - 33px);
+    max-height: 100%;
     flex-direction: column;
     overflow: hidden;
   }
 
   .preview-dialog {
-    width: 100%;
+    /* Fix the dialog width so header buttons do not move between records.
+       32px is the frame padding (15px x 2) plus borders (1px x 2). */
+    width: calc(95vw - 32px);
     height: 100%;
     max-height: 100%;
     overflow: hidden;
