@@ -96,7 +96,7 @@ describe("server game sessions", () => {
         type: "snapshot",
         value: expect.objectContaining({
           clocks: {
-            black: { timeMs: 62_750, byoyomiMs: 0, elapsedMs: 1250, running: false },
+            black: { timeMs: 62_750, byoyomiMs: 0, elapsedMs: 0, running: false },
             white: { timeMs: 63_000, byoyomiMs: 0, elapsedMs: 0, running: true },
           },
         }),
@@ -108,7 +108,7 @@ describe("server game sessions", () => {
       const snapshot = session.snapshot();
       expect(snapshot.clocks).toEqual({
         black: { timeMs: 62_750, byoyomiMs: 0, elapsedMs: 0, running: true },
-        white: { timeMs: 65_000, byoyomiMs: 0, elapsedMs: 1000, running: false },
+        white: { timeMs: 65_000, byoyomiMs: 0, elapsedMs: 0, running: false },
       });
       const record = restoreRecord(snapshot.record).record;
       expect(record.moves[1].elapsedMs).toBe(1250);
@@ -904,6 +904,26 @@ describe("server game sessions", () => {
     await session.command(gameCommand(session.snapshot(), "interrupt"));
     await vi.advanceTimersByTimeAsync(0);
     await session.close();
+  });
+
+  it("records only the resigning player's current turn time on the resignation node", async () => {
+    const { session } = await humanGame();
+    try {
+      await vi.advanceTimersByTimeAsync(1250);
+      await session.command(gameCommand(session.snapshot(), "move", { move: "7g7f" }));
+      await vi.advanceTimersByTimeAsync(2250);
+      await session.command(gameCommand(session.snapshot(), "move", { move: "3c3d" }));
+      await vi.advanceTimersByTimeAsync(1750);
+      await session.command(gameCommand(session.snapshot(), "resign"));
+      await vi.advanceTimersByTimeAsync(0);
+      await session.completion;
+
+      const record = restoreRecord(session.snapshot().record).record;
+      expect(record.current.move).toEqual({ type: SpecialMoveType.RESIGN });
+      expect(record.current.elapsedMs).toBe(1750);
+    } finally {
+      await session.close();
+    }
   });
 
   it("does not reuse node IDs after rollback or collide with supplied IDs", async () => {

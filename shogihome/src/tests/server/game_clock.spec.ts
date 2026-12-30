@@ -33,8 +33,8 @@ describe("authoritative game clock", () => {
     expect(clock.snapshot()).toEqual({ timeMs: 0, byoyomi: 7, byoyomiMs: 7000, elapsedMs: 4000 });
     clock.resume();
     now += 1000;
-    clock.finishTurn();
-    expect(clock.elapsedMs).toBe(5000);
+    expect(clock.finishTurn()).toBe(5000);
+    expect(clock.elapsedMs).toBe(0);
     clock.start();
     expect(clock.byoyomi).toBe(10);
     clock.pause();
@@ -49,9 +49,9 @@ describe("authoritative game clock", () => {
     expect(clock.timeMs).toBe(32_000);
     now = 1250;
     expect(clock.timeMs).toBe(30_750);
-    clock.finishTurn();
+    expect(clock.finishTurn()).toBe(1250);
     expect(clock.timeMs).toBe(32_750);
-    expect(clock.elapsedMs).toBe(1250);
+    expect(clock.elapsedMs).toBe(0);
     clock.start();
     expect(clock.timeMs).toBe(32_750);
     clock.pause();

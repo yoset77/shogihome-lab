@@ -15,6 +15,7 @@ export type ClockSnapshot = {
   timeMs: number;
   byoyomi: number;
   byoyomiMs: number;
+  // Elapsed time for the current turn, reset after a completed legal move.
   elapsedMs: number;
 };
 
@@ -100,8 +101,11 @@ export class Clock {
     clearInterval(this.timer);
     this.timer = undefined;
   }
-  finishTurn(): void {
+  finishTurn(): number {
     this.pause();
     this.value.timeMs += (this.settings.increment ?? 0) * 1000;
+    const elapsedMs = this.value.elapsedMs;
+    this.value.elapsedMs = 0;
+    return elapsedMs;
   }
 }

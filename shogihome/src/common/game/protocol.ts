@@ -46,7 +46,13 @@ export const GAME_STATES = [
 export type GameSessionState = (typeof GAME_STATES)[number];
 export const MAX_GAME_ERROR_MESSAGE_LENGTH = 2048;
 export type GameError = "engine" | "capacity" | "save";
-export type GameClock = { timeMs: number; byoyomiMs: number; elapsedMs: number; running: boolean };
+export type GameClock = {
+  timeMs: number;
+  byoyomiMs: number;
+  // Elapsed time for the current turn, reset after a completed legal move.
+  elapsedMs: number;
+  running: boolean;
+};
 export type GameClocks = { black: GameClock; white: GameClock };
 export type GameSaveOptions = {
   template: string;
