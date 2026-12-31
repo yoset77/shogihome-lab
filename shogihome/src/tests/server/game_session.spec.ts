@@ -954,6 +954,30 @@ describe("server game sessions", () => {
     await another.close();
   });
 
+  it("reports a failed takeback as a takeback error without rolling back", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { session, player } = await humanGame(true);
+    try {
+      await session.command(gameCommand(session.snapshot(), "move", { move: "7g7f" }));
+      vi.mocked(player.cancelSearch!).mockRejectedValue(new Error("engine stop timed out"));
+      await session.command(gameCommand(session.snapshot(), "takeback"));
+      await vi.advanceTimersByTimeAsync(10);
+      const snapshot = session.snapshot();
+      expect(snapshot).toMatchObject({
+        state: "failed",
+        error: "takeback",
+        lastResult: SpecialMoveType.INTERRUPT,
+      });
+      expect(decodeGameSnapshot(snapshot).ok).toBe(true);
+      expect(restoreRecord(snapshot.record).record.current.prev?.ply).toBe(1);
+    } finally {
+      const closing = session.close();
+      await vi.advanceTimersByTimeAsync(0);
+      await closing;
+      log.mockRestore();
+    }
+  });
+
   it("remains interruptible while takeback awaits cancellation", async () => {
     const { session, player, searches } = await humanGame(true);
     await session.command(gameCommand(session.snapshot(), "move", { move: "7g7f" }));

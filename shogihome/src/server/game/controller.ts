@@ -28,6 +28,7 @@ import { Language } from "@/common/i18n/languages";
 import { newGameResults, type GameResults } from "@/common/game/results";
 import { loadGamePositions } from "./files";
 import type { GameCoordinator } from "./coordinator";
+import type { GameError } from "@/common/game/protocol";
 import {
   snapshotRecord,
   restoreRecord,
@@ -70,7 +71,7 @@ type PieceBeatCallback = () => void;
 type BeepShortCallback = () => void;
 type BeepUnlimitedCallback = () => void;
 type StopBeepCallback = () => void;
-type ErrorCallback = (e: unknown) => void;
+type ErrorCallback = (e: unknown, kind?: GameError) => void;
 
 export class StartPositionList {
   constructor(private readonly load: (path: string) => Promise<string[]> = loadGamePositions) {}
@@ -384,7 +385,7 @@ export class GameController {
     } catch (cause) {
       if (!this.isTakingBack || operation !== this.lastEventID) return;
       this.end(SpecialMoveType.INTERRUPT);
-      this.onError(new Error(t.takebackFailed, { cause }));
+      this.onError(new Error(t.takebackFailed, { cause }), "takeback");
     }
   }
 

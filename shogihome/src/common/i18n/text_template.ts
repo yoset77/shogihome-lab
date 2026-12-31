@@ -105,7 +105,6 @@ export type Texts = {
   stopGame: string;
   takeback: string;
   takingBack: string;
-  takebackUnavailable: string;
   takebackFailed: string;
   resign: string;
   draw: string;
@@ -564,6 +563,7 @@ export type Texts = {
   processingPleaseWait: string;
   engineStarting: string;
   engineStartupCancelling: string;
+  searchCancelFailed: string;
   bookSessionIsNoLongerAvailable: string;
   importingFollowingRecordOrPosition: string;
   supportsKIF_KI2_CSA_USI_SFEN_JKF_USEN: string;

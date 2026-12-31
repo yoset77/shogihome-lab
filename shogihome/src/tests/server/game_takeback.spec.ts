@@ -228,6 +228,7 @@ describe("game takeback", () => {
     await game.takeback();
     await vi.advanceTimersByTimeAsync(0);
     expect(error).toHaveBeenCalledOnce();
+    expect(error).toHaveBeenCalledWith(expect.any(Error), "takeback");
     expect(records.record.current.prev?.ply).toBe(1);
     expect(end).toHaveBeenCalledWith(expect.anything(), SpecialMoveType.INTERRUPT);
     expect(game.isActive).toBe(false);

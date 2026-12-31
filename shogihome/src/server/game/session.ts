@@ -200,7 +200,7 @@ export class GameSession {
         this.lastResult = result;
         this.finish();
       })
-      .on("error", (error) => this.fail(error));
+      .on("error", (error, kind) => this.fail(error, kind));
     this.core.setConnected(false);
   }
   get gameId(): string {
@@ -448,13 +448,15 @@ export class GameSession {
     };
   }
   private parallelProgress() {
+    // Parallel games never take back, so a takeback failure cannot belong to them.
+    const error = this.error && this.error !== "takeback" ? { error: this.error } : {};
     return {
       ...(this.parallel?.progress() ?? {
         parallelism: this.request.settings.parallelism!,
         activeGames: 0,
         results: newGameResults(this.request.settings.black.name, this.request.settings.white.name),
       }),
-      ...(this.error ? { error: this.error } : {}),
+      ...error,
     };
   }
   snapshot(): GameSnapshot {

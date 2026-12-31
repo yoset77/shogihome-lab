@@ -10,10 +10,12 @@ import {
   Position,
   Record,
   RecordMetadataKey,
+  SpecialMoveType,
 } from "tsshogi";
 import fs from "node:fs";
 import { ref, watch } from "vue";
 import { createStore } from "@/renderer/store/index";
+import { newGameResults } from "@/common/game/results";
 import { RecordCustomData, RecordManager } from "@/renderer/store/record";
 import { normalizeSfen } from "@/common/usi/sfen";
 import * as audio from "@/renderer/devices/audio";
@@ -552,6 +554,43 @@ describe("store/index", () => {
     reset(200201);
     expect(store.usiMonitors.map((monitor) => monitor.name)).toEqual(["Research Engine"]);
   });
+
+  it.each([
+    ["takeback", false],
+    ["engine", true],
+    [undefined, true],
+  ] as const)(
+    "suppresses the generic game-end message only after a failed takeback (%s)",
+    (error, showsMessage) => {
+      const status = {
+        state: "failed",
+        gameNumber: 1,
+        ...(error ? { error } : {}),
+      } as GameSnapshot;
+      const isActive = vi.spyOn(GameManager.prototype, "isActive", "get").mockReturnValue(true);
+      const snapshot = vi.spyOn(GameManager.prototype, "status", "get").mockReturnValue(status);
+      try {
+        const store = createStore();
+        const onStatus = mockGameManager.prototype.on.mock.calls.find(
+          ([event]) => event === "status",
+        )![1] as () => void;
+        onStatus();
+        expect(store.appState).toBe(AppState.GAME);
+
+        const onGameEnd = mockGameManager.prototype.on.mock.calls.find(
+          ([event]) => event === "gameEnd",
+        )![1] as (results: ReturnType<typeof newGameResults>, result: SpecialMoveType) => void;
+        onGameEnd({ ...newGameResults("Black", "White"), total: 1 }, SpecialMoveType.INTERRUPT);
+
+        expect(store.appState).toBe(AppState.NORMAL);
+        expect(useMessageStore().hasMessage).toBe(showsMessage);
+        if (showsMessage) expect(useMessageStore().message.text).toContain(t.gameEnded);
+      } finally {
+        isActive.mockRestore();
+        snapshot.mockRestore();
+      }
+    },
+  );
 
   it("uses the ordinary analysis action to recover existing work without a new POST", async () => {
     const retained = vi

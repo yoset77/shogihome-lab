@@ -407,6 +407,22 @@ describe("game session client", () => {
     );
   });
 
+  it("shows the takeback failure message when the game is interrupted", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const value = fixture();
+    await start(value, true);
+    const move = value.records.record.position.createMoveByUSI("7g7f")!;
+    await value.game.move(move);
+    await vi.advanceTimersByTimeAsync(1);
+    vi.mocked(value.player.cancelSearch!).mockRejectedValue(new Error("engine stop timed out"));
+    await value.game.takeback();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(value.error).toHaveBeenCalledWith(
+      expect.objectContaining({ message: t.takebackFailed }),
+    );
+    expect(value.end).toHaveBeenCalledWith(expect.anything(), SpecialMoveType.INTERRUPT);
+  });
+
   it("keeps startup pending until engine readiness, initial position and socket synchronization", async () => {
     const value = fixture();
     value.records.appendMove({ move: value.records.record.position.createMoveByUSI("7g7f")! });
