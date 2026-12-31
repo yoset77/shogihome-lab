@@ -91,7 +91,7 @@ export class LanPlayer implements Player {
 
   async cancelSearch(): Promise<void> {
     this.throwIfUnavailable();
-    if (!this.snapshot) throw new Error(t.takebackUnavailable);
+    if (!this.snapshot) throw new Error(t.searchCancelFailed);
     ++this.searchGeneration;
     this.clearHandlers();
     this.clearPendingInfo();
@@ -101,7 +101,7 @@ export class LanPlayer implements Player {
     this.resolveStopPromise();
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => {
-        this.finishCancellation(new Error(t.takebackFailed));
+        this.finishCancellation(new Error(t.searchCancelFailed));
       }, this.snapshot!.protectionMs + STOP_WAIT_TIMEOUT_MS);
       this.cancellation = { through, resolve, reject, timer };
       this.lanEngine.cancelSearch({
@@ -413,7 +413,7 @@ export class LanPlayer implements Player {
     this.isClosing = true;
     this.cancelLaunch?.(new Error(t.engineProcessWasClosedUnexpectedly));
     ++this.searchGeneration;
-    this.finishCancellation(new Error(t.takebackFailed));
+    this.finishCancellation(new Error(t.searchCancelFailed));
     this.isThinking = false;
     this.clearSnapshotTimeout();
     this.resolveStopPromise();

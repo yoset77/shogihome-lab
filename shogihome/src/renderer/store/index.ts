@@ -1225,7 +1225,7 @@ class Store {
     if (this.appState !== AppState.GAME) {
       return;
     }
-    // Suppress the generic message if the game was stopped forcefully (e.g. by network error).
+    // Suppress the generic message if it was already explained by a force stop or failed takeback.
     if (this.isForceStopping) {
       this.isForceStopping = false; // Reset flag
       this._appState = AppState.NORMAL;
@@ -1237,7 +1237,7 @@ class Store {
         text: t.allGamesCompleted,
         attachments: getMessageAttachmentsByGameResults(results),
       });
-    } else if (specialMoveType) {
+    } else if (specialMoveType && this.gameManager.status?.error !== "takeback") {
       useMessageStore().enqueue({
         text: `${t.gameEnded}（${formatSpecialMove(specialMoveType)})`,
       });

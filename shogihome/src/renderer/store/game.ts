@@ -68,6 +68,8 @@ function gameErrorMessage(error: GameError): string {
       return t.gameEngineError;
     case "capacity":
       return t.gameCapacity;
+    case "takeback":
+      return t.takebackFailed;
     default:
       return t.gameSaveFailed;
   }

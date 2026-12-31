@@ -45,7 +45,7 @@ export const GAME_STATES = [
 ] as const;
 export type GameSessionState = (typeof GAME_STATES)[number];
 export const MAX_GAME_ERROR_MESSAGE_LENGTH = 2048;
-export type GameError = "engine" | "capacity" | "save";
+export type GameError = "engine" | "capacity" | "save" | "takeback";
 export type GameClock = {
   timeMs: number;
   byoyomiMs: number;
@@ -424,7 +424,9 @@ export function decodeGameSnapshot(value: unknown): DecodeResult<GameSnapshot> {
         : { lastResult: v.enumeration(input.lastResult, Object.values(SpecialMoveType)) }),
       ...(input.error === undefined
         ? {}
-        : { error: v.enumeration(input.error, ["engine", "capacity", "save"] as const) }),
+        : {
+            error: v.enumeration(input.error, ["engine", "capacity", "save", "takeback"] as const),
+          }),
       ...(input.errorMessage === undefined
         ? {}
         : { errorMessage: v.text(input.errorMessage, MAX_GAME_ERROR_MESSAGE_LENGTH) }),

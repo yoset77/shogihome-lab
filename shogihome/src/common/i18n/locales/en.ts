@@ -107,10 +107,8 @@ export const en: Texts = {
   interrupt: "Interrupt",
   stopGame: "Stop Game",
   takeback: "Take Back",
-  takingBack: "Taking back (stopping search / waiting for connection)",
-  takebackUnavailable: "Takeback is not available in this game.",
-  takebackFailed:
-    "Search cancellation could not be confirmed. The game will be interrupted without taking back moves.",
+  takingBack: "Taking back...",
+  takebackFailed: "The takeback could not be completed. The game has been interrupted.",
   resign: "Resign",
   draw: "Draw",
   impass: "Impass",
@@ -581,6 +579,7 @@ export const en: Texts = {
   processingPleaseWait: "Processing, please wait.",
   engineStarting: "Starting the engine…",
   engineStartupCancelling: "Cancelling engine startup…",
+  searchCancelFailed: "Could not confirm that the search was cancelled.",
   bookSessionIsNoLongerAvailable:
     "The book session is no longer available. Please reopen the book.",
   importingFollowingRecordOrPosition: "Importing the following record(or position).",
