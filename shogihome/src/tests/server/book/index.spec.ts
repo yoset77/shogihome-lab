@@ -17,7 +17,7 @@ import {
   initBookSession,
   isBookUnsaved,
 } from "@/server/book/index";
-import { loadSbkBook } from "@/server/book/sbk";
+import * as sbk from "@/server/book/sbk";
 import { loadYbbBook } from "@/server/book/ybb";
 import { Position } from "tsshogi";
 import { getTempPathForTesting } from "@/tests/helpers/temp";
@@ -485,9 +485,34 @@ describe("server/book", () => {
 
         const tempFilePath = path.join(tmpdir, "evaluation-test.sbk");
         await saveBook(defaultBookSession, tempFilePath);
-        const saved = loadSbkBook(fs.readFileSync(tempFilePath));
+        const saved = sbk.loadSbkBook(fs.readFileSync(tempFilePath));
         const savedMove = saved.entries.get(sfen)?.moves.find((move) => move.usi === target.usi);
         expect(savedMove?.evaluation).toBe(SbkMoveEvaluation.Good);
+      });
+
+      it("skips the base lookup for a complete entry in on-the-fly mode", async () => {
+        const source = "src/tests/testdata/book/shogihome01.sbk";
+        await openBook(defaultBookSession, source, { sbkOnTheFlyThresholdMB: 0.000001 });
+        const sfen = "lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b - 1";
+        const original = (await searchBookMoves(defaultBookSession, sfen))[0];
+        await updateBookMove(defaultBookSession, sfen, { ...original, comment: "edited" });
+        const otherSfen = [...sbk.loadSbkBook(fs.readFileSync(source)).entries].find(
+          ([key, entry]) => key !== sfen && entry.moves.length > 0,
+        )?.[0];
+        expect(otherSfen).toBeDefined();
+
+        const search = vi.spyOn(sbk, "searchSbkBookEntryOnTheFly");
+        try {
+          const edited = await searchBookMoves(defaultBookSession, sfen);
+          expect(edited.find((move) => move.usi === original.usi)?.comment).toBe("edited");
+          expect(search).not.toHaveBeenCalled();
+
+          await searchBookMoves(defaultBookSession, otherSfen!);
+          expect(search).toHaveBeenCalledTimes(1);
+          expect(search.mock.calls[0][0]).toBe(otherSfen);
+        } finally {
+          search.mockRestore();
+        }
       });
 
       it("uses the SBK-specific threshold instead of the generic threshold", async () => {
@@ -825,7 +850,7 @@ sfen lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b - 1
             process.cwd(),
           );
           await saveBook(defaultBookSession, savedPath);
-          const book = loadSbkBook(await fs.promises.readFile(savedPath));
+          const book = sbk.loadSbkBook(await fs.promises.readFile(savedPath));
           const stats = (sfen: string) => {
             const entry = book.entries.get(sfen);
             return {
@@ -1718,7 +1743,7 @@ sfen lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b - 1
         });
         await saveBook(defaultBookSession, filePath);
 
-        const saved = loadSbkBook(fs.readFileSync(filePath));
+        const saved = sbk.loadSbkBook(fs.readFileSync(filePath));
         const savedMove = saved.entries.get(sfen)?.moves.find((move) => move.usi === target.usi);
         expect(savedMove?.evaluation).toBe(SbkMoveEvaluation.Good);
         const moves = await searchBookMoves(defaultBookSession, sfen);
