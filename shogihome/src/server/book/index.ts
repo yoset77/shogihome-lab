@@ -232,17 +232,19 @@ async function retrieveMergedEntry(book: BookHandle, sfen: string): Promise<Book
       const base = await searchAperyBookMovesOnTheFly(sfen, file, book.size);
       return mergeBookEntries(base, entry);
     }
-    case "sbk":
-      if (book.type === "in-memory") {
-        return book.entries.get(sfen);
+    case "sbk": {
+      const entry = book.entries.get(sfen);
+      if (book.type === "in-memory" || entry?.type === "normal") {
+        return entry;
       }
       if (!book.rawData || !book.sbkIndex) {
-        return book.entries.get(sfen);
+        return entry;
       }
       return mergeBookEntries(
         await searchSbkBookEntryOnTheFly(sfen, book.rawData, book.sbkIndex),
-        book.entries.get(sfen),
+        entry,
       );
+    }
     case "ybb": {
       const entry = book.entries.get(sfen);
       if (book.type === "in-memory" || entry?.type === "normal") {
