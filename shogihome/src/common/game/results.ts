@@ -73,8 +73,8 @@ export function calculateGameStatistics(results: GameResults): GameStatistics {
   const zValue = Math.abs(calculateZValue(results.player1.win, n, 0.5));
   return {
     rating: calculateEloRatingFromWinRate(winRate),
-    ratingLower: calculateEloRatingFromWinRate(winRate - winRateCI),
-    ratingUpper: calculateEloRatingFromWinRate(winRate + winRateCI),
+    ratingLower: calculateEloRatingFromWinRate(winRateCI.lower),
+    ratingUpper: calculateEloRatingFromWinRate(winRateCI.upper),
     npIsGreaterThan5: n > 10,
     zValue,
     significance5pc: zValue > Z_VALUE_95,

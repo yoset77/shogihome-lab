@@ -1148,6 +1148,24 @@ candidates:
     resolution: >-
       構造上同等の保証のため移植不要。スキャン中止（#1988）と初期化再試行（#1990）は別候補として残す。
 
+  - sources:
+      - https://github.com/sunfish-shogi/shogihome/pull/2027
+    summary: 勝率の信頼区間とレーティング区間をWilson法に変更
+    status: closed
+    assessed_lab_sha: 1d9e86d0049debbc21a062133973b86e763b3a16
+    targets:
+      - shogihome/src/common/statistics.ts
+      - shogihome/src/common/game/results.ts
+      - shogihome/src/tests/common/statistics.spec.ts
+      - shogihome/src/tests/server/game_controller.spec.ts
+    evidence: >-
+      Wald法では例えば勝率15/18で信頼区間の上限が1を超え、Elo変換後のratingUpperがNaNになる。
+      既存のgame_controllerテストも上限NaNを固定していた。statisticsとgame_controllerの28件が成功。
+    resolution: >-
+      利用者の承認に基づきWilsonスコア区間へ変更し、全敗下限0・全勝上限1を誤差なく返す。
+      全勝時はレーティング下限が有限値、上限がInfinityになる。通知のInfinity表示は変更しない。
+      回帰確認はstatistics.spec.tsとgame_controller.spec.tsを参照。
+
 # Fixed historical reference, independent of the evolving candidate list.
 initial_audit:
   date: "2026-10-16"
