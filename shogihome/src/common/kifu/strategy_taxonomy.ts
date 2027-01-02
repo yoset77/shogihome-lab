@@ -14,9 +14,45 @@ export const searchableStrategies = [
 ] as const;
 
 export type SearchableStrategy = (typeof searchableStrategies)[number];
-export const UNCLASSIFIED_STRATEGY = "unclassified" as const;
-export type StrategySearchFilter = SearchableStrategy | typeof UNCLASSIFIED_STRATEGY;
 export type StrategySource = "metadata" | "rule" | "inferred";
+
+export const strategyGroups = [
+  {
+    name: "相居飛車",
+    strategies: ["相掛かり", "角換わり", "矢倉", "雁木", "横歩取り"],
+  },
+  {
+    name: "振り飛車",
+    strategies: ["中飛車", "四間飛車", "三間飛車", "向かい飛車", "角交換型振り飛車", "相振り飛車"],
+  },
+] as const satisfies readonly {
+  name: string;
+  strategies: readonly SearchableStrategy[];
+}[];
+
+export type StrategyGroup = (typeof strategyGroups)[number]["name"];
+export const UNCLASSIFIED_STRATEGY = "unclassified" as const;
+export type StrategySearchFilter =
+  SearchableStrategy | StrategyGroup | typeof UNCLASSIFIED_STRATEGY;
+
+export function isStrategyGroup(value: string): value is StrategyGroup {
+  return strategyGroups.some((group) => group.name === value);
+}
+
+export function getStrategyGroupStrategies(group: StrategyGroup): readonly SearchableStrategy[] {
+  const definition = strategyGroups.find((candidate) => candidate.name === group);
+  if (!definition) throw new Error(`Unknown strategy group: ${group}`);
+  return definition.strategies;
+}
+
+export function isStrategySearchFilter(value: unknown): value is StrategySearchFilter {
+  return (
+    typeof value === "string" &&
+    (value === UNCLASSIFIED_STRATEGY ||
+      isStrategyGroup(value) ||
+      searchableStrategies.some((strategy) => strategy === value))
+  );
+}
 
 const EXACT_STRATEGIES: Record<string, SearchableStrategy> = {
   相掛かり: "相掛かり",

@@ -13,6 +13,8 @@ import {
   type KifuStatisticsOutcomes,
 } from "@/common/file/kifu_statistics";
 import {
+  getStrategyGroupStrategies,
+  isStrategyGroup,
   UNCLASSIFIED_STRATEGY,
   type SearchableStrategy,
   type StrategySource,
@@ -543,6 +545,10 @@ function buildKifuSearchSql(params: KifuSearchParams): KifuSearchSql {
 
   if (params.strategy === UNCLASSIFIED_STRATEGY) {
     conditions.push("f.strategy IS NULL AND f.strategy_raw IS NULL");
+  } else if (params.strategy && isStrategyGroup(params.strategy)) {
+    const strategies = getStrategyGroupStrategies(params.strategy);
+    conditions.push(`f.strategy IN (${strategies.map(() => "?").join(", ")})`);
+    args.push(...strategies);
   } else if (params.strategy) {
     conditions.push("f.strategy = ?");
     args.push(params.strategy);

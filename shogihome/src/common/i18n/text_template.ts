@@ -448,6 +448,9 @@ export type Texts = {
   gameDate: string;
   tournament: string;
   strategy: string;
+  strategyDoubleStaticRook: string;
+  strategyRangingRook: string;
+  strategyGroupAll: (strategy: string) => string;
   strategyAigakari: string;
   strategyKakugawari: string;
   strategyYokofudori: string;

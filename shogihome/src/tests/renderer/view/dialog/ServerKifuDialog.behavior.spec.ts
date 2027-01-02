@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ref } from "vue";
 import { Color, Position, Square } from "tsshogi";
 import { t } from "@/common/i18n";
+import { getStrategyName } from "@/common/kifu/strategy";
 import { useServerKifuStore } from "@/renderer/store/serverKifu";
 import ServerKifuDialog from "@/renderer/view/dialog/ServerKifuDialog.vue";
 import { useErrorStore } from "@/renderer/store/error";
@@ -399,9 +400,26 @@ describe("ServerKifuDialog search result behavior", () => {
       .find((row) => row.find(".label").text() === t.strategy)!
       .findComponent(ComboBox);
     expect(filter.props("allowFreeText")).toBe(false);
+    expect(filter.props("options")).toEqual([
+      { value: "", label: t.all },
+      { value: "相居飛車", label: t.strategyGroupAll(t.strategyDoubleStaticRook) },
+      { value: "振り飛車", label: t.strategyGroupAll(t.strategyRangingRook) },
+      ...["相掛かり", "角換わり", "矢倉", "雁木", "横歩取り"].map((strategy) => ({
+        value: strategy,
+        label: getStrategyName(strategy),
+      })),
+      ...["中飛車", "四間飛車", "三間飛車", "向かい飛車", "角交換型振り飛車", "相振り飛車"].map(
+        (strategy) => ({ value: strategy, label: getStrategyName(strategy) }),
+      ),
+      { value: "その他", label: getStrategyName("その他") },
+      { value: "unclassified", label: t.unclassified },
+    ]);
     filter.vm.$emit("update:modelValue", "矢倉");
     await flushPromises();
     expect(state.searchStrategy.value).toBe("矢倉");
+    filter.vm.$emit("update:modelValue", "振り飛車");
+    await flushPromises();
+    expect(state.searchStrategy.value).toBe("振り飛車");
 
     state.searchResults.value[0] = {
       ...state.searchResults.value[0],
@@ -413,6 +431,27 @@ describe("ServerKifuDialog search result behavior", () => {
     const metadata = wrapper.find(".kifu-metadata").text();
     expect(metadata).toContain("矢倉");
     expect(metadata).toContain(t.automaticallyInferredStrategy);
+    wrapper.unmount();
+  });
+
+  it("runs a search with a strategy group filter", async () => {
+    const state = useServerKifuStore();
+    state.activeTab.value = "search";
+    const wrapper = mountDialog();
+    const row = wrapper
+      .findAll(".search-row")
+      .find((candidate) => candidate.find(".label").text() === t.strategy)!;
+    row.findComponent(ComboBox).vm.$emit("update:modelValue", "相居飛車");
+    await flushPromises();
+    await wrapper.get(".execute-search-btn").trigger("click");
+    await flushPromises();
+    expect(searchServerKifu).toHaveBeenLastCalledWith(
+      expect.objectContaining({ strategy: "相居飛車" }),
+    );
+    expect(countServerKifu).toHaveBeenLastCalledWith(
+      expect.objectContaining({ strategy: "相居飛車" }),
+    );
+    expect(state.lastExecutedSearch.value?.strategy).toBe("相居飛車");
     wrapper.unmount();
   });
 

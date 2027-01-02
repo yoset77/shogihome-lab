@@ -121,7 +121,7 @@ export const zh_tw: Texts = {
   noMate: "無詰",
   blackWin: "先手勝ち", // TODO: Translate
   whiteWin: "後手勝ち", // TODO: Translate
-  all: "全て", // TODO: Translate
+  all: "全部",
   others: "その他", // TODO: Translate
   mateSearch: "詰搜尋",
   startMateSearch: "開始詰搜尋",
@@ -458,6 +458,9 @@ export const zh_tw: Texts = {
   gameDate: "對局日",
   tournament: "棋戰",
   strategy: "戰型",
+  strategyDoubleStaticRook: "相居飛車",
+  strategyRangingRook: "振飛車",
+  strategyGroupAll: (strategy: string) => `${strategy}（全部）`,
   strategyAigakari: "相掛",
   strategyKakugawari: "角交換",
   strategyYokofudori: "橫步取",

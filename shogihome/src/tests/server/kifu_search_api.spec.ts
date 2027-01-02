@@ -494,6 +494,21 @@ describe("Kifu search API", () => {
     );
   });
 
+  it.each(["相居飛車", "振り飛車"])(
+    "passes the %s strategy group filter to the database search",
+    async (strategy) => {
+      const response = await requestApp(
+        app,
+        "GET",
+        `/api/kifu/search?strategy=${encodeURIComponent(strategy)}`,
+        { host },
+      );
+
+      expect(response.status).toBe(200);
+      expect(kifuIndexMock.searchKifu).toHaveBeenCalledWith(expect.objectContaining({ strategy }));
+    },
+  );
+
   it("passes the unclassified strategy filter to the database search", async () => {
     const response = await requestApp(app, "GET", "/api/kifu/search?strategy=unclassified", {
       host,
