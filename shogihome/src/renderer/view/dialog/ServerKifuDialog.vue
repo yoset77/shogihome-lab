@@ -395,8 +395,10 @@ import { issueDOMID } from "@/renderer/helpers/unique";
 import { KifuListEntry, KifuPreviewTarget, type KifuSearchResult } from "@/common/file/record";
 import { kifuOutcomes } from "@/common/kifu/outcome";
 import {
+  getStrategyFilterName,
   getStrategyName,
   searchableStrategies,
+  strategyGroups,
   UNCLASSIFIED_STRATEGY,
 } from "@/common/kifu/strategy";
 import type { KifuSearchQuery } from "@/common/file/sfen_export";
@@ -504,14 +506,26 @@ const monthOptions = computed(() => {
   return options;
 });
 
-const strategyOptions = computed(() => [
-  { value: "", label: t.all },
-  ...searchableStrategies.map((strategy) => ({
-    value: strategy,
-    label: getStrategyName(strategy),
-  })),
-  { value: UNCLASSIFIED_STRATEGY, label: t.unclassified },
-]);
+const strategyOptions = computed(() => {
+  const groupedStrategies = strategyGroups.flatMap((group) => group.strategies);
+  const groupedSet = new Set<string>(groupedStrategies);
+  const individualStrategies = [
+    ...groupedStrategies,
+    ...searchableStrategies.filter((strategy) => !groupedSet.has(strategy)),
+  ];
+  return [
+    { value: "", label: t.all },
+    ...strategyGroups.map((group) => ({
+      value: group.name,
+      label: getStrategyFilterName(group.name),
+    })),
+    ...individualStrategies.map((strategy) => ({
+      value: strategy,
+      label: getStrategyName(strategy),
+    })),
+    { value: UNCLASSIFIED_STRATEGY, label: getStrategyFilterName(UNCLASSIFIED_STRATEGY) },
+  ];
+});
 const outcomeSelectId = issueDOMID();
 const outcomeOptions = computed(() => [
   { value: "", label: t.all },

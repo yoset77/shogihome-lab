@@ -1,5 +1,6 @@
 import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
 import { decodeKifuPrecedents } from "@/common/file/kifu_statistics";
+import { strategyGroups } from "@/common/kifu/strategy_taxonomy";
 import {
   initDatabase,
   closeDatabase,
@@ -146,6 +147,39 @@ describe("server/database/kifu_index", () => {
     expect(results.map((result) => result.file_path)).toEqual(["unclassified.kif"]);
     expect(getKifuSearchCount({ strategy: "unclassified" })).toBe(1);
     expect(getKifuSearchFilePaths({ strategy: "unclassified" })).toEqual(["unclassified.kif"]);
+  });
+
+  it("searches strategy groups as the union of their standard classifications", () => {
+    for (const strategy of ["相掛かり", "角換わり", "横歩取り", "矢倉", "雁木"] as const) {
+      upsertKifuFile({ ...makeMetadata(`strategy-${strategy}.kif`), strategy }, []);
+    }
+    for (const strategy of [
+      "中飛車",
+      "四間飛車",
+      "三間飛車",
+      "向かい飛車",
+      "角交換型振り飛車",
+      "相振り飛車",
+    ] as const) {
+      upsertKifuFile({ ...makeMetadata(`strategy-${strategy}.kif`), strategy }, []);
+    }
+    upsertKifuFile({ ...makeMetadata("strategy-その他.kif"), strategy: "その他" }, []);
+    upsertKifuFile({ ...makeMetadata("strategy-raw.kif"), strategy_raw: "未知の戦型" }, []);
+    upsertKifuFile(makeMetadata("strategy-unclassified.kif"), []);
+
+    for (const group of strategyGroups) {
+      const expectedPaths = group.strategies.map((strategy) => `strategy-${strategy}.kif`).sort();
+      const results = searchKifu({ strategy: group.name });
+      expect(results.map((result) => result.file_path).sort()).toEqual(expectedPaths);
+      expect(getKifuSearchCount({ strategy: group.name })).toBe(expectedPaths.length);
+      expect(getKifuSearchFilePaths({ strategy: group.name }).sort()).toEqual(expectedPaths);
+      expect(searchKifu({ strategy: group.name, keyword: group.strategies[0] })).toHaveLength(1);
+      const statistics = getKifuSearchStatistics({ strategy: group.name });
+      expect(statistics.total).toBe(expectedPaths.length);
+      expect(statistics.strategies.map((row) => row.strategy).sort()).toEqual(
+        [...group.strategies].sort(),
+      );
+    }
   });
 
   it("migrates an existing index and marks legacy rows for strategy backfill", () => {

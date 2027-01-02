@@ -69,6 +69,15 @@ describe("shared record search validation", () => {
     ).toHaveLength(MAX_KIFU_KEYWORD_WORD_LENGTH);
   });
 
+  it.each(["相居飛車", "振り飛車"])("accepts the strategy group filter %s", (strategy) => {
+    const query = { strategy };
+    expect(readKifuSearchQuery(query)).toEqual(query);
+    expect(readBatchSource({ kind: "search", search: query })).toEqual({
+      kind: "search",
+      search: query,
+    });
+  });
+
   it.each(["0001", "1999/12", "2024", "2024/02", "2024/02/29", "9999/12/31"])(
     "accepts valid start dates: %s",
     (startDate) => {

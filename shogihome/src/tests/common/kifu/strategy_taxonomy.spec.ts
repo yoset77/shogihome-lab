@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { normalizeManualStrategy } from "@/common/kifu/strategy_taxonomy";
+import {
+  getStrategyGroupStrategies,
+  isStrategyGroup,
+  normalizeManualStrategy,
+  searchableStrategies,
+  strategyGroups,
+} from "@/common/kifu/strategy_taxonomy";
 
 describe("common/kifu/strategy_taxonomy", () => {
   it.each([
@@ -95,5 +101,49 @@ describe("common/kifu/strategy_taxonomy", () => {
 
   it.each([undefined, " "])("treats %s as absent", (raw) => {
     expect(normalizeManualStrategy(raw)).toEqual({});
+  });
+
+  it("defines exhaustive non-overlapping strategy groups in display order", () => {
+    expect(strategyGroups).toEqual([
+      {
+        name: "相居飛車",
+        strategies: ["相掛かり", "角換わり", "矢倉", "雁木", "横歩取り"],
+      },
+      {
+        name: "振り飛車",
+        strategies: [
+          "中飛車",
+          "四間飛車",
+          "三間飛車",
+          "向かい飛車",
+          "角交換型振り飛車",
+          "相振り飛車",
+        ],
+      },
+    ]);
+    const grouped = strategyGroups.flatMap((group) => group.strategies);
+    expect(new Set(grouped).size).toBe(grouped.length);
+    expect([...grouped, "その他"].sort()).toEqual([...searchableStrategies].sort());
+  });
+
+  it("resolves strategy groups and their members", () => {
+    expect(isStrategyGroup("相居飛車")).toBe(true);
+    expect(isStrategyGroup("振り飛車")).toBe(true);
+    expect(isStrategyGroup("矢倉")).toBe(false);
+    expect(getStrategyGroupStrategies("相居飛車")).toEqual([
+      "相掛かり",
+      "角換わり",
+      "矢倉",
+      "雁木",
+      "横歩取り",
+    ]);
+    expect(getStrategyGroupStrategies("振り飛車")).toEqual([
+      "中飛車",
+      "四間飛車",
+      "三間飛車",
+      "向かい飛車",
+      "角交換型振り飛車",
+      "相振り飛車",
+    ]);
   });
 });

@@ -156,7 +156,7 @@ import { onMounted, onUnmounted } from "vue";
 import { getKifuNextMoveName, getKifuOutcomeName, t } from "@/common/i18n";
 import { KIFU_STATISTICS_PLAYER_LIMIT } from "@/common/file/kifu_statistics";
 import type { KifuSearchQuery } from "@/common/file/sfen_export";
-import { getStrategyName } from "@/common/kifu/strategy";
+import { getStrategyFilterName } from "@/common/kifu/strategy";
 import { useKifuStatistics } from "@/renderer/store/kifuStatistics";
 import DialogFrame from "./DialogFrame.vue";
 
@@ -179,8 +179,7 @@ const {
 
 function strategyName(strategy: string): string {
   if (strategy === "raw-only") return t.kifuStatisticsRawStrategy;
-  if (strategy === "unclassified") return t.unclassified;
-  return getStrategyName(strategy);
+  return getStrategyFilterName(strategy);
 }
 
 onMounted(reload);

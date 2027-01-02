@@ -1,6 +1,6 @@
 import type { KifuSearchQuery } from "./sfen_export";
 import { kifuOutcomes } from "@/common/kifu/outcome";
-import { searchableStrategies, UNCLASSIFIED_STRATEGY } from "@/common/kifu/strategy_taxonomy";
+import { isStrategySearchFilter } from "@/common/kifu/strategy_taxonomy";
 
 export const MAX_KIFU_KEYWORD_LENGTH = 1_024;
 export const MAX_KIFU_KEYWORDS = 16;
@@ -85,13 +85,10 @@ export function readKifuSearchQuery(value: unknown): KifuSearchQuery {
     if (typeof input.isStrictTurn !== "boolean") throw new Error("Invalid search turn filter");
     query.isStrictTurn = input.isStrictTurn;
   }
-  if (input.strategy !== undefined && input.strategy !== "") {
-    if (
-      input.strategy !== UNCLASSIFIED_STRATEGY &&
-      !searchableStrategies.some((strategy) => strategy === input.strategy)
-    )
-      throw new Error("Invalid search strategy");
-    query.strategy = input.strategy as KifuSearchQuery["strategy"];
+  const strategy = input.strategy;
+  if (strategy !== undefined && strategy !== "") {
+    if (!isStrategySearchFilter(strategy)) throw new Error("Invalid search strategy");
+    query.strategy = strategy;
   }
   if (input.outcome !== undefined && input.outcome !== "") {
     const outcome = kifuOutcomes.find((candidate) => candidate === input.outcome);

@@ -121,7 +121,7 @@ export const vi: Texts = {
   noMate: "Không chiếu hết",
   blackWin: "先手勝ち", // TODO: Translate
   whiteWin: "後手勝ち", // TODO: Translate
-  all: "全て", // TODO: Translate
+  all: "Tất cả",
   others: "その他", // TODO: Translate
   mateSearch: "Tìm chiếu hết",
   startMateSearch: "Bắt đầu tìm chiếu hết",
@@ -462,6 +462,9 @@ export const vi: Texts = {
   gameDate: "Ngày",
   tournament: "Giải đấu",
   strategy: "Chiến pháp",
+  strategyDoubleStaticRook: "Song xe tĩnh",
+  strategyRangingRook: "Xe dao động",
+  strategyGroupAll: (strategy: string) => `${strategy} (Tất cả)`,
   strategyAigakari: "Aigakari",
   strategyKakugawari: "Đổi tượng",
   strategyYokofudori: "Ăn tốt biên",

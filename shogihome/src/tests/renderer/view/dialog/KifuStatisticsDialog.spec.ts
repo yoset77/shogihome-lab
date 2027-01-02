@@ -52,6 +52,25 @@ describe("KifuStatisticsDialog", () => {
     wrapper.unmount();
   });
 
+  it("labels a strategy group condition while keeping individual strategy rows", async () => {
+    getStatistics.mockResolvedValue({
+      ...result(2),
+      strategies: [
+        { strategy: "中飛車", count: 1 },
+        { strategy: "四間飛車", count: 1 },
+      ],
+    });
+    const wrapper = mountDialog({ strategy: "振り飛車" }, 2);
+    await flushPromises();
+    expect(wrapper.get(".conditions").text()).toContain(t.strategyGroupAll(t.strategyRangingRook));
+    const rows = wrapper.findAll("table tbody tr").filter((row) => row.findAll("td").length === 3);
+    expect(rows.map((row) => row.findAll("td").map((cell) => cell.text()))).toEqual([
+      [t.strategyNakabisha, "1", "50.0%"],
+      [t.strategyShikenbisha, "1", "50.0%"],
+    ]);
+    wrapper.unmount();
+  });
+
   it("keeps the executed search count as the recalculation baseline when props change", async () => {
     const wrapper = mountDialog();
     await flushPromises();
